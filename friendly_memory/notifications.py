@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import smtplib
+import ssl
 from datetime import datetime, time, timedelta, timezone
 from email.message import EmailMessage
 from typing import Any
@@ -102,7 +103,7 @@ def _send_email_sync(
 
     with smtplib.SMTP(host, port, timeout=15) as server:
         if use_tls:
-            server.starttls()
+            server.starttls(context=ssl.create_default_context())
         if username:
             server.login(username, password)
         server.send_message(msg)
