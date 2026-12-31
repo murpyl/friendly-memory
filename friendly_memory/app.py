@@ -73,7 +73,7 @@ def create_app(
 ) -> FastAPI:
     cfg = config or AppConfig.from_env()
     cfg.ensure_dirs()
-    db = Database(cfg.db_path)
+    db = Database(cfg.db_path, default_base_url=f"http://localhost:{cfg.port}")
     scheduler = NotificationScheduler(db)
 
     @asynccontextmanager

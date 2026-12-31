@@ -43,8 +43,11 @@ def utc_now_iso() -> str:
 
 
 class Database:
-    def __init__(self, db_path: Path) -> None:
+    def __init__(
+        self, db_path: Path, *, default_base_url: str = "http://localhost:8000"
+    ) -> None:
         self.db_path = db_path
+        self.default_base_url = default_base_url
         self.init_schema()
 
     @contextmanager
@@ -326,6 +329,7 @@ class Database:
 
     def get_notification_settings(self) -> dict[str, Any]:
         merged = json.loads(json.dumps(DEFAULT_NOTIFICATION_SETTINGS))
+        merged["base_url"] = self.default_base_url
         with self.connect() as conn:
             row = conn.execute(
                 "SELECT value FROM settings WHERE key = 'notifications'"

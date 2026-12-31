@@ -34,9 +34,9 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    cfg = AppConfig.from_env(data_dir=args.data_dir)
+    cfg = AppConfig.from_env(data_dir=args.data_dir, host=args.host, port=args.port)
     app = create_app(cfg, enable_scheduler=True)
-    uvicorn.run(app, host=args.host, port=args.port)
+    uvicorn.run(app, host=cfg.host, port=cfg.port)
 
 
 if __name__ == "__main__":
