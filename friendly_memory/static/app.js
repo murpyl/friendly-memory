@@ -568,7 +568,7 @@ async function renderDayPage(iso) {
 
     <section class="card">
       <h2 style="margin:0 0 12px;font-size:1.05rem;">Attachments</h2>
-      <div class="dropzone" id="dropzone">
+      <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Choose files to attach">
         <strong>Click to choose files</strong> or drag &amp; drop photos, screenshots, or documents here (max 25 MB each)
         <input type="file" id="file-input" multiple style="display:none" />
       </div>
@@ -677,6 +677,12 @@ async function renderDayPage(iso) {
   const dropzone = document.getElementById("dropzone");
   const fileInput = document.getElementById("file-input");
   dropzone.addEventListener("click", () => fileInput.click());
+  dropzone.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      fileInput.click();
+    }
+  });
   fileInput.addEventListener("change", () => {
     const files = Array.from(fileInput.files || []);
     fileInput.value = "";
