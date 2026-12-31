@@ -144,7 +144,7 @@ async def send_notification(
                 content=body.encode("utf-8"),
                 headers=headers,
             )
-            if resp.status_code >= 400:
+            if not (200 <= resp.status_code < 300):
                 raise NotificationError(f"ntfy returned HTTP {resp.status_code}: {resp.text[:200]}")
             return f"Sent via ntfy ({server_url}/{topic})"
 
@@ -165,7 +165,7 @@ async def send_notification(
                 ],
             }
             resp = await client.post(webhook_url, json=payload)
-            if resp.status_code >= 400:
+            if not (200 <= resp.status_code < 300):
                 raise NotificationError(f"Discord returned HTTP {resp.status_code}: {resp.text[:200]}")
             return "Sent via Discord webhook"
 
@@ -187,7 +187,7 @@ async def send_notification(
                 f"https://api.telegram.org/bot{bot_token}/sendMessage",
                 json=payload,
             )
-            if resp.status_code >= 400:
+            if not (200 <= resp.status_code < 300):
                 raise NotificationError(f"Telegram returned HTTP {resp.status_code}: {resp.text[:200]}")
             return f"Sent via Telegram (chat {chat_id})"
 
