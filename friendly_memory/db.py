@@ -290,8 +290,9 @@ class Database:
             }
 
         all_avg = round(sum(r["rating"] for r in rows) / total_logged, 2)
+        ref_iso = ref.isoformat()
         cutoff_30 = (ref - timedelta(days=29)).isoformat()
-        recent = [r["rating"] for r in rows if r["date"] >= cutoff_30]
+        recent = [r["rating"] for r in rows if cutoff_30 <= r["date"] <= ref_iso]
         avg_30 = round(sum(recent) / len(recent), 2) if recent else None
 
         logged_dates = {r["date"] for r in rows}
