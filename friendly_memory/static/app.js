@@ -675,8 +675,9 @@ async function renderDayPage(iso) {
   const fileInput = document.getElementById("file-input");
   dropzone.addEventListener("click", () => fileInput.click());
   fileInput.addEventListener("change", () => {
-    uploadFiles(fileInput.files);
+    const files = Array.from(fileInput.files || []);
     fileInput.value = "";
+    uploadFiles(files);
   });
   dropzone.addEventListener("dragover", (e) => {
     e.preventDefault();
@@ -686,7 +687,7 @@ async function renderDayPage(iso) {
   dropzone.addEventListener("drop", (e) => {
     e.preventDefault();
     dropzone.classList.remove("dragover");
-    uploadFiles(e.dataTransfer.files);
+    uploadFiles(Array.from(e.dataTransfer.files || []));
   });
 }
 
