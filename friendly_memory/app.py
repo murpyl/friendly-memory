@@ -148,13 +148,24 @@ def create_app(
         stored_name = f"{day_date}_{attachment_id}{safe_ext}"
         dest = cfg.uploads_dir / stored_name
 
-        content = await file.read()
-        if len(content) > cfg.max_upload_bytes:
-            raise HTTPException(
-                status_code=413,
-                detail=f"File exceeds {cfg.max_upload_bytes // (1024 * 1024)} MB limit.",
-            )
-        dest.write_bytes(content)
+        total_bytes = 0
+        chunk_size = 64 * 1024
+        try:
+            with dest.open("wb") as out:
+                while True:
+                    chunk = await file.read(chunk_size)
+                    if not chunk:
+                        break
+                    total_bytes += len(chunk)
+                    if total_bytes > cfg.max_upload_bytes:
+                        raise HTTPException(
+                            status_code=413,
+                            detail=f"File exceeds {cfg.max_upload_bytes // (1024 * 1024)} MB limit.",
+                        )
+                    out.write(chunk)
+        except Exception:
+            dest.unlink(missing_ok=True)
+            raise
 
         content_type = (
             file.content_type
@@ -167,7 +178,7 @@ def create_app(
             filename=raw_name,
             stored_name=stored_name,
             content_type=content_type,
-            size_bytes=len(content),
+            size_bytes=total_bytes,
         )
 
     @app.get("/api/attachments/{attachment_id}")
