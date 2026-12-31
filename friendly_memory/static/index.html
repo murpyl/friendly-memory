@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Friendly Memory — Daily Tracker</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a href="/" class="brand" data-nav="/">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <span>Friendly Memory</span>
+      </a>
+      <nav class="nav">
+        <a href="/" class="nav-link" data-nav="/" id="nav-calendar">Calendar</a>
+        <a href="/settings" class="nav-link" data-nav="/settings" id="nav-settings">Notifications</a>
+        <button type="button" class="btn btn-primary btn-sm" id="btn-log-today">Log Today</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container" id="app" aria-live="polite"></main>
+
+  <div id="hover-tooltip" class="hover-tooltip hidden" role="tooltip"></div>
+  <div id="toast" class="toast hidden" role="status"></div>
+
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>
