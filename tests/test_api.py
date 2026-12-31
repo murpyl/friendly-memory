@@ -138,3 +138,61 @@ def test_spa_routes_and_settings_api(tmp_path: Path) -> None:
     # Invalid time rejected
     bad = client.put("/api/settings/notifications", json={"time": "25:99"})
     assert bad.status_code == 400
+
+
+def test_attachment_security_and_size_limit(tmp_path: Path) -> None:
+    cfg = AppConfig(
+        data_dir=tmp_path / "data",
+        db_path=tmp_path / "data" / "friendly_memory.db",
+        uploads_dir=tmp_path / "data" / "uploads",
+        port=9123,
+        max_upload_bytes=128,
+    )
+    app = create_app(cfg, enable_scheduler=False)
+    client = TestClient(app)
+
+    # Custom port reflected in default base_url
+    s = client.get("/api/settings/notifications").json()
+    assert s["settings"]["base_url"] == "http://localhost:9123"
+
+    # HTML attachment is served as download (attachment) with nosniff
+    r_up = client.post(
+        "/api/days/2026-12-31/attachments",
+        files={"file": ("note.html", b"<script>alert(1)</script>", "text/html")},
+    )
+    assert r_up.status_code == 200
+    att = r_up.json()
+
+    # Attachment-only day remains unrated (exists=False, rating=None)
+    day = client.get("/api/days/2026-12-31").json()
+    assert day["exists"] is False
+    assert day["rating"] is None
+    assert len(day["attachments"]) == 1
+
+    r_dl = client.get(att["url"])
+    assert r_dl.status_code == 200
+    assert r_dl.headers["content-disposition"].startswith("attachment;")
+    assert r_dl.headers["x-content-type-options"] == "nosniff"
+
+    # Oversized upload rejected with 413 and no partial file left behind
+    before_files = set(cfg.uploads_dir.iterdir())
+    r_big = client.post(
+        "/api/days/2026-12-31/attachments",
+        files={"file": ("big.bin", b"x" * 200, "application/octet-stream")},
+    )
+    assert r_big.status_code == 413
+    assert set(cfg.uploads_dir.iterdir()) == before_files
+
+
+def test_stats_exclude_future_dates_from_30d_average(tmp_path: Path) -> None:
+    from datetime import date
+
+    from friendly_memory.db import Database
+
+    db = Database(tmp_path / "stats.db")
+    db.upsert_day("2026-12-30", 8, "")
+    db.upsert_day("2027-01-15", 2, "Future placeholder")
+    stats = db.get_stats(reference_date=date(2026, 12, 31))
+    assert stats["average_30d"] == 8.0
+    assert stats["average_all"] == 5.0
+

@@ -129,4 +129,44 @@ def test_scheduler_fires_once_at_configured_time(tmp_path: Path) -> None:
             assert res_logged is None
             assert len(captured) == 1
 
+            # Attachment-only unrated day -> reminder still fires
+            db.add_attachment(
+                attachment_id="att1",
+                day_date="2027-01-02",
+                filename="photo.png",
+                stored_name="2027-01-02_att1.png",
+                content_type="image/png",
+                size_bytes=10,
+            )
+            res_att_only = await scheduler.check_once(
+                now_utc=datetime(2027, 1, 2, 22, 0, tzinfo=timezone.utc),
+                http_client=client,
+            )
+            assert res_att_only is not None
+            assert res_att_only["status"] == "sent"
+            assert len(captured) == 2
+
     asyncio.run(run())
+
+
+def test_redirect_treated_as_notification_error() -> None:
+    import pytest
+
+    from friendly_memory.notifications import NotificationError
+
+    async def run() -> None:
+        captured: list[dict[str, Any]] = []
+        async with _mock_client(captured, status_code=302) as client:
+            with pytest.raises(NotificationError, match="HTTP 302"):
+                await send_notification(
+                    {
+                        "channel": "ntfy",
+                        "base_url": "http://localhost:8000",
+                        "ntfy": {"server_url": "http://ntfy.sh", "topic": "fm-123"},
+                    },
+                    "2026-12-31",
+                    http_client=client,
+                )
+
+    asyncio.run(run())
+
