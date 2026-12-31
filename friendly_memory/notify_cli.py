@@ -55,6 +55,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Local hour (0-23) to send the reminder (default: 22 for 10pm).",
     )
     args = parser.parse_args(argv)
+    if not (0 <= args.hour <= 23):
+        print(
+            f"Error: invalid reminder hour '{args.hour}'. Expected an integer between 0 and 23.",
+            file=sys.stderr,
+        )
+        return 1
 
     settings = settings_from_env()
     try:
