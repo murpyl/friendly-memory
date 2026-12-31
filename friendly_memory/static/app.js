@@ -561,7 +561,7 @@ async function renderDayPage(iso) {
           <div class="toolbar-group">
             <button type="submit" class="btn btn-primary" id="btn-save-day">Save Entry</button>
           </div>
-          ${day.exists ? `<button type="button" class="btn btn-danger btn-sm" id="btn-delete-day">Delete Day</button>` : ""}
+          ${day.exists || attachments.length ? `<button type="button" class="btn btn-danger btn-sm" id="btn-delete-day">Delete Day</button>` : ""}
         </div>
       </form>
     </section>
