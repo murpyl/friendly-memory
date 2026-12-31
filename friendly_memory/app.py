@@ -26,6 +26,16 @@ from .notifications import (
 
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 STATIC_DIR = Path(__file__).parent / "static"
+SAFE_INLINE_MEDIA_TYPES = frozenset(
+    {
+        "image/png",
+        "image/jpeg",
+        "image/gif",
+        "image/webp",
+        "image/avif",
+        "application/pdf",
+    }
+)
 
 
 def validate_date_str(day_date: str) -> str:
@@ -168,11 +178,14 @@ def create_app(
         file_path = cfg.uploads_dir / att["stored_name"]
         if not file_path.is_file():
             raise HTTPException(status_code=404, detail="Attachment file missing.")
+        media_type = (att["content_type"] or "application/octet-stream").split(";")[0].strip().lower()
+        disposition = "inline" if media_type in SAFE_INLINE_MEDIA_TYPES else "attachment"
         return FileResponse(
             path=file_path,
-            media_type=att["content_type"],
+            media_type=media_type,
             filename=att["filename"],
-            content_disposition_type="inline",
+            content_disposition_type=disposition,
+            headers={"X-Content-Type-Options": "nosniff"},
         )
 
     @app.delete("/api/attachments/{attachment_id}")
