@@ -158,11 +158,12 @@ function updateNavActive(pathname) {
 /* Hover Tooltip */
 function showTooltip(iso, event) {
   const entry = state.daysByDate[iso];
-  const scoreHtml = entry
+  const hasRating = entry && entry.rating != null;
+  const scoreHtml = hasRating
     ? `<span class="tooltip-score" style="background:${SCORE_COLORS[entry.rating]};color:${SCORE_TEXT_COLORS[entry.rating]}">${entry.rating} / 10</span>`
     : `<span class="tooltip-score" style="background:#334155;color:#cbd5e1">Not logged</span>`;
 
-  const notesText = entry
+  const notesText = hasRating
     ? (entry.notes.trim() ? escapeHtml(entry.notes.trim()) : "<em>No notes written</em>")
     : "<em>Click to rate this day</em>";
 
@@ -172,9 +173,9 @@ function showTooltip(iso, event) {
     ? `<img class="tooltip-thumb" src="${escapeHtml(firstImage.url)}" alt="" />`
     : "";
 
-  const metaHtml = entry
+  const metaHtml = hasRating || attachments.length
     ? `<div class="tooltip-meta">
-         <span>${SCORE_LABELS[entry.rating] || ""}</span>
+         <span>${hasRating ? (SCORE_LABELS[entry.rating] || "") : "Draft"}</span>
          <span>${attachments.length ? `${attachments.length} attachment${attachments.length > 1 ? "s" : ""}` : "Click to open"}</span>
        </div>`
     : "";
@@ -231,7 +232,7 @@ async function loadDays() {
   }
   state.stats = data.stats;
   const todayEntry = state.daysByDate[todayISO()];
-  btnLogToday.textContent = todayEntry ? `Today: ${todayEntry.rating}/10` : "Log Today";
+  btnLogToday.textContent = todayEntry && todayEntry.rating != null ? `Today: ${todayEntry.rating}/10` : "Log Today";
 }
 
 function renderLegend() {
@@ -284,9 +285,10 @@ function renderYearGrid(year) {
     }
 
     const entry = state.daysByDate[iso];
-    const bg = entry ? SCORE_COLORS[entry.rating] : "var(--score-0)";
+    const hasRating = entry && entry.rating != null;
+    const bg = hasRating ? SCORE_COLORS[entry.rating] : "var(--score-0)";
     const isToday = iso === today ? " today" : "";
-    const aria = entry ? `${iso}: ${entry.rating} out of 10` : `${iso}: not logged`;
+    const aria = hasRating ? `${iso}: ${entry.rating} out of 10` : `${iso}: not logged`;
     cells.push(
       `<button type="button" class="heat-cell${isToday}" data-day="${iso}" style="background:${bg}" aria-label="${aria}"></button>`
     );
@@ -333,11 +335,12 @@ function renderMonthCalendar(year, month) {
   for (let day = 1; day <= daysInMonth; day++) {
     const iso = formatISO(year, month + 1, day);
     const entry = state.daysByDate[iso];
+    const hasRating = entry && entry.rating != null;
     const isToday = iso === today ? " today" : "";
-    const style = entry
+    const style = hasRating
       ? `background:${SCORE_COLORS[entry.rating]};color:${SCORE_TEXT_COLORS[entry.rating]};border-color:rgba(15,23,42,0.12)`
       : "";
-    const scorePill = entry
+    const scorePill = hasRating
       ? `<span class="cal-score-pill">${entry.rating}/10</span>`
       : "";
     const snippet = entry && entry.notes.trim()

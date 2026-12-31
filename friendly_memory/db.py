@@ -65,7 +65,7 @@ class Database:
                 """
                 CREATE TABLE IF NOT EXISTS days (
                     date TEXT PRIMARY KEY,
-                    rating INTEGER NOT NULL CHECK (rating >= 1 AND rating <= 10),
+                    rating INTEGER CHECK (rating IS NULL OR (rating >= 1 AND rating <= 10)),
                     notes TEXT NOT NULL DEFAULT '',
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
@@ -209,11 +209,11 @@ class Database:
                 "SELECT 1 FROM days WHERE date = ?", (day_date,)
             ).fetchone()
             if not exists:
-                # Auto-create a placeholder day entry with neutral rating 5 if user attaches first
+                # Auto-create an unrated placeholder day row so attachments can be saved before rating
                 conn.execute(
                     """
                     INSERT INTO days (date, rating, notes, created_at, updated_at)
-                    VALUES (?, 5, '', ?, ?)
+                    VALUES (?, NULL, '', ?, ?)
                     """,
                     (day_date, now, now),
                 )
@@ -276,7 +276,7 @@ class Database:
         ref = reference_date or date.today()
         with self.connect() as conn:
             rows = conn.execute(
-                "SELECT date, rating FROM days ORDER BY date DESC"
+                "SELECT date, rating FROM days WHERE rating IS NOT NULL ORDER BY date DESC"
             ).fetchall()
 
         total_logged = len(rows)

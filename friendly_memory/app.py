@@ -119,7 +119,7 @@ def create_app(
                 "attachments": [],
                 "exists": False,
             }
-        return {**day, "exists": True}
+        return {**day, "exists": day["rating"] is not None}
 
     @app.put("/api/days/{day_date}")
     async def upsert_day(day_date: str, body: DayUpsertRequest) -> dict[str, Any]:

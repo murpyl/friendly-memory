@@ -267,7 +267,8 @@ class NotificationScheduler:
         if self.db.has_sent_notification_for_day(today_str):
             return None
 
-        if settings.get("skip_if_logged", True) and self.db.get_day(today_str) is not None:
+        day = self.db.get_day(today_str)
+        if settings.get("skip_if_logged", True) and day is not None and day["rating"] is not None:
             return None
 
         channel = settings.get("channel", "ntfy")
