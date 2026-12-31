@@ -1016,7 +1016,8 @@ async function renderSettingsPage() {
         const refreshed = await api("/api/settings/notifications").catch(() => null);
         if (refreshed) {
           logs = refreshed.logs || [];
-          render();
+          const logsEl = document.getElementById("notif-logs");
+          if (logsEl) logsEl.innerHTML = renderLogsHtml();
         }
         showToast(err.message, true);
       } finally {
