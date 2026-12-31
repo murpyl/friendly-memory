@@ -836,6 +836,10 @@ async function renderSettingsPage() {
       skip_if_logged: document.getElementById("notif-skip").checked,
       base_url: document.getElementById("notif-url").value.trim() || window.location.origin,
       channel: activeChannel,
+      ntfy: { ...settings.ntfy },
+      discord: { ...settings.discord },
+      telegram: { ...settings.telegram },
+      email: { ...settings.email },
     };
     if (activeChannel === "ntfy") {
       payload.ntfy = {
