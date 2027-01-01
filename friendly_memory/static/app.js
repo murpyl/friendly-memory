@@ -1047,6 +1047,7 @@ async function renderSettingsPage() {
         syncNowBtn.disabled = true;
         try {
           const discordPayload = {
+            timezone: document.getElementById("notif-tz").value.trim() || settings.timezone,
             discord: {
               webhook_url: document.getElementById("discord-webhook").value.trim(),
               bot_token: document.getElementById("discord-bot-token").value.trim(),
