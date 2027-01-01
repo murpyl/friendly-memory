@@ -21,6 +21,8 @@ Requires Python 3.10+ and [`uv`](https://docs.astral.sh/uv/).
 uv run friendly-memory
 ```
 
+Or double-click `open-friendly-memory.command` on macOS (runs `friendly-memory --open --auto-stop`), which starts the server, opens today's check-in in your browser, and stops the server ~5 seconds after you close the tab.
+
 Open `http://127.0.0.1:8000` in your browser, then open **Notifications** to set your reminder time and channel.
 
 ### Options & Environment Variables
@@ -30,6 +32,8 @@ Open `http://127.0.0.1:8000` in your browser, then open **Notifications** to set
 | `--host` | `FRIENDLY_MEMORY_HOST` | `127.0.0.1` |
 | `--port` | `FRIENDLY_MEMORY_PORT` | `8000` |
 | `--data-dir` | `FRIENDLY_MEMORY_DATA_DIR` | `./data` |
+| `--open` | — | `false` (auto-open today's page) |
+| `--auto-stop` | — | `false` (stop server after last tab closes) |
 
 Data is stored locally in SQLite (`data/friendly_memory.db`) and uploaded files in `data/uploads/`.
 

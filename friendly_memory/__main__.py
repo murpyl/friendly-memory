@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import argparse
 import os
+import threading
+import webbrowser
+from datetime import date
 from pathlib import Path
 
 import uvicorn
 
-from .app import create_app
+from .app import AutoStopMonitor, create_app
 from .config import AppConfig
 
 
@@ -32,11 +35,37 @@ def main() -> None:
         default=None,
         help="Directory for SQLite database and uploaded attachments (default: ./data)",
     )
+    parser.add_argument(
+        "--open",
+        action="store_true",
+        help="Open today's check-in page in your default browser on startup.",
+    )
+    parser.add_argument(
+        "--auto-stop",
+        action="store_true",
+        help="Automatically stop the server shortly after the last browser tab closes.",
+    )
     args = parser.parse_args()
 
     cfg = AppConfig.from_env(data_dir=args.data_dir, host=args.host, port=args.port)
-    app = create_app(cfg, enable_scheduler=True)
-    uvicorn.run(app, host=cfg.host, port=cfg.port)
+    server_holder: dict[str, uvicorn.Server] = {}
+
+    def request_shutdown() -> None:
+        srv = server_holder.get("server")
+        if srv is not None:
+            srv.should_exit = True
+
+    monitor = AutoStopMonitor(on_shutdown=request_shutdown) if args.auto_stop else None
+    app = create_app(cfg, enable_scheduler=True, auto_stop_monitor=monitor)
+    server = uvicorn.Server(uvicorn.Config(app, host=cfg.host, port=cfg.port))
+    server_holder["server"] = server
+
+    if args.open:
+        browser_host = "127.0.0.1" if cfg.host in {"0.0.0.0", "::"} else cfg.host
+        url = f"http://{browser_host}:{cfg.port}/day/{date.today().isoformat()}"
+        threading.Timer(0.6, webbrowser.open, args=(url,)).start()
+
+    server.run()
 
 
 if __name__ == "__main__":

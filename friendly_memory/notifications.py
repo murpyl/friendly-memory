@@ -154,7 +154,8 @@ async def send_notification(
             if not webhook_url:
                 raise NotificationError("Discord requires a webhook URL.")
             payload = {
-                "content": f"**{title}**\nRate your day (1-10) and add notes/attachments: {day_url}",
+                "content": f"@everyone **{title}**\nRate your day (1-10) and add notes/attachments: {day_url}",
+                "allowed_mentions": {"parse": ["everyone"]},
                 "embeds": [
                     {
                         "title": title,

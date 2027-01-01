@@ -1063,4 +1063,38 @@ document.querySelectorAll("[data-nav]").forEach((el) => {
 btnLogToday.addEventListener("click", () => navigate(`/day/${todayISO()}`));
 window.addEventListener("popstate", () => renderRoute());
 
+/* Tab presence heartbeat for --auto-stop mode */
+const CLIENT_ID =
+  typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
+function sendHeartbeat() {
+  fetch("/api/client/heartbeat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ client_id: CLIENT_ID }),
+  }).catch(() => {});
+}
+
+sendHeartbeat();
+setInterval(sendHeartbeat, 5000);
+
+window.addEventListener("pagehide", () => {
+  const payload = JSON.stringify({ client_id: CLIENT_ID });
+  if (navigator.sendBeacon) {
+    navigator.sendBeacon(
+      "/api/client/disconnect",
+      new Blob([payload], { type: "application/json" })
+    );
+  } else {
+    fetch("/api/client/disconnect", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: payload,
+      keepalive: true,
+    }).catch(() => {});
+  }
+});
+
 renderRoute();

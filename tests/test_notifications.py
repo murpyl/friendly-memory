@@ -57,6 +57,7 @@ def test_send_ntfy_discord_telegram() -> None:
                 http_client=client,
             )
         assert "Discord" in detail
+        assert "@everyone" in captured[0]["content"]
         assert "http://localhost:8000/day/2026-12-31" in captured[0]["content"]
 
         # telegram
