@@ -54,6 +54,16 @@ Data is stored locally in SQLite (`data/friendly_memory.db`) and uploaded files 
    - **Email**: `SMTP_USERNAME`, `SMTP_PASSWORD` (plus `SMTP_HOST`, `SMTP_FROM_EMAIL`, `SMTP_TO_EMAIL` in Variables)
 4. Go to **Actions → Daily Day Tracker Reminder → Run workflow** to send a test ping immediately.
 
+## Replying Directly in Discord (No Always-On Bot Required)
+
+You can log your day by messaging directly in your Discord channel (e.g. `8/10 great workout and finished the project` + any attached photos, or `2026-12-30 7/10 forgot yesterday`). Friendly Memory automatically pulls new Discord replies and attachments into your calendar whenever you open the app (or click **Sync Discord**).
+
+1. Go to the [Discord Developer Portal](https://discord.com/developers/applications) → **New Application** → **Bot** → **Reset Token** (copy the Bot Token).
+2. Under **Bot → Privileged Gateway Intents**, enable **Message Content Intent**.
+3. Under **OAuth2 → URL Generator**, select `bot` with **View Channels** and **Read Message History**, then open the generated URL to invite the bot to your private server.
+4. In Discord, enable **Developer Mode** (User Settings → Advanced), right-click your channel → **Copy Channel ID**.
+5. Open Friendly Memory → **Notifications → Discord**, paste your **Bot Token** and **Channel ID**, and click **Save Settings** (or set `DISCORD_BOT_TOKEN` and `DISCORD_CHANNEL_ID` env vars).
+
 ## Tests
 
 ```bash

@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 
 from .config import AppConfig
 from .db import Database
+from .discord_sync import DiscordSyncError, get_discord_sync_config, sync_discord_channel
 from .notifications import (
     NotificationError,
     NotificationScheduler,
@@ -166,13 +167,33 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        startup_sync_task: asyncio.Task[None] | None = None
         if enable_scheduler:
             scheduler.start()
         if auto_stop_monitor is not None:
             auto_stop_monitor.start()
+        discord_cfg = get_discord_sync_config(db)
+        if (
+            discord_cfg["auto_sync_on_startup"]
+            and discord_cfg["bot_token"]
+            and discord_cfg["channel_id"]
+        ):
+            async def _startup_discord_sync() -> None:
+                try:
+                    await sync_discord_channel(db, cfg)
+                except Exception:
+                    pass
+
+            startup_sync_task = asyncio.create_task(_startup_discord_sync())
         try:
             yield
         finally:
+            if startup_sync_task is not None and not startup_sync_task.done():
+                startup_sync_task.cancel()
+                try:
+                    await startup_sync_task
+                except asyncio.CancelledError:
+                    pass
             if auto_stop_monitor is not None:
                 await auto_stop_monitor.stop()
             if enable_scheduler:
@@ -199,6 +220,21 @@ def create_app(
         if auto_stop_monitor is not None:
             auto_stop_monitor.disconnect(body.client_id)
         return {"ok": True}
+
+    @app.get("/api/discord/status")
+    async def discord_sync_status() -> dict[str, Any]:
+        discord_cfg = get_discord_sync_config(db)
+        return {
+            "configured": bool(discord_cfg["bot_token"] and discord_cfg["channel_id"]),
+            "auto_sync_on_startup": discord_cfg["auto_sync_on_startup"],
+        }
+
+    @app.post("/api/discord/sync")
+    async def discord_sync() -> dict[str, Any]:
+        try:
+            return await sync_discord_channel(db, cfg)
+        except DiscordSyncError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/days")
     async def list_days(

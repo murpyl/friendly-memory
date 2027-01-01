@@ -51,6 +51,7 @@ const appEl = document.getElementById("app");
 const tooltipEl = document.getElementById("hover-tooltip");
 const toastEl = document.getElementById("toast");
 const btnLogToday = document.getElementById("btn-log-today");
+const btnSyncDiscord = document.getElementById("btn-sync-discord");
 
 const state = {
   viewMode: "year", // "year" | "month"
@@ -739,6 +740,33 @@ async function renderSettingsPage() {
           <label for="discord-webhook">Discord Webhook URL</label>
           <input type="url" id="discord-webhook" value="${escapeHtml(settings.discord.webhook_url)}" placeholder="https://discord.com/api/webhooks/..." />
         </div>
+        <hr style="border:none;border-top:1px solid var(--border);margin:18px 0;" />
+        <h3 style="margin:0 0 6px;font-size:0.95rem;">Discord Reply Sync (optional)</h3>
+        <p class="field-hint" style="margin-top:0;margin-bottom:14px;">
+          Reply directly in your Discord channel (e.g. <code>8/10 great day!</code> + photos) and pull replies into your calendar automatically.
+          Create a free bot in the Discord Developer Portal, enable <strong>Message Content Intent</strong>, and invite it to your channel with <strong>Read Message History</strong>.
+        </p>
+        <div class="form-row">
+          <div class="field">
+            <label for="discord-bot-token">Bot Token</label>
+            <input type="password" id="discord-bot-token" value="${escapeHtml(settings.discord.bot_token || "")}" placeholder="MTIzNDU2..." />
+          </div>
+          <div class="field">
+            <label for="discord-channel-id">Channel ID</label>
+            <input type="text" id="discord-channel-id" value="${escapeHtml(settings.discord.channel_id || "")}" placeholder="123456789012345678" />
+          </div>
+        </div>
+        <div class="field">
+          <label for="discord-allowed-user">Your Discord User ID (optional)</label>
+          <input type="text" id="discord-allowed-user" value="${escapeHtml(settings.discord.allowed_user_id || "")}" placeholder="Only import messages from this user ID" />
+        </div>
+        <div class="field" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+          <label class="checkbox-row">
+            <input type="checkbox" id="discord-auto-sync" ${settings.discord.auto_sync_on_startup !== false ? "checked" : ""} />
+            <span>Auto-sync Discord replies when app starts</span>
+          </label>
+          <button type="button" class="btn btn-sm" id="btn-sync-discord-now">Sync Discord Now</button>
+        </div>
       `;
     }
     if (ch === "telegram") {
@@ -856,6 +884,10 @@ async function renderSettingsPage() {
     } else if (activeChannel === "discord") {
       payload.discord = {
         webhook_url: document.getElementById("discord-webhook").value.trim(),
+        bot_token: document.getElementById("discord-bot-token").value.trim(),
+        channel_id: document.getElementById("discord-channel-id").value.trim(),
+        allowed_user_id: document.getElementById("discord-allowed-user").value.trim(),
+        auto_sync_on_startup: document.getElementById("discord-auto-sync").checked,
       };
     } else if (activeChannel === "telegram") {
       payload.telegram = {
@@ -1002,11 +1034,35 @@ async function renderSettingsPage() {
       try {
         await saveSettings();
         render();
+        refreshDiscordSyncButton();
         showToast("Notification settings saved!");
       } catch (err) {
         showToast(err.message, true);
       }
     });
+
+    const syncNowBtn = document.getElementById("btn-sync-discord-now");
+    if (syncNowBtn) {
+      syncNowBtn.addEventListener("click", async () => {
+        syncNowBtn.disabled = true;
+        try {
+          await saveSettings();
+          refreshDiscordSyncButton();
+          const res = await api("/api/discord/sync", { method: "POST" });
+          const count = res.synced_messages || 0;
+          const attCount = res.synced_attachments || 0;
+          showToast(
+            count > 0
+              ? `Synced ${count} Discord message(s) and ${attCount} attachment(s)!`
+              : "Discord is already up to date."
+          );
+        } catch (err) {
+          showToast(err.message, true);
+        } finally {
+          syncNowBtn.disabled = false;
+        }
+      });
+    }
 
     document.getElementById("btn-test-notif").addEventListener("click", async () => {
       const btn = document.getElementById("btn-test-notif");
@@ -1062,6 +1118,41 @@ document.querySelectorAll("[data-nav]").forEach((el) => {
 
 btnLogToday.addEventListener("click", () => navigate(`/day/${todayISO()}`));
 window.addEventListener("popstate", () => renderRoute());
+
+async function refreshDiscordSyncButton() {
+  if (!btnSyncDiscord) return;
+  try {
+    const status = await api("/api/discord/status");
+    btnSyncDiscord.classList.toggle("hidden", !status.configured);
+  } catch {
+    btnSyncDiscord.classList.add("hidden");
+  }
+}
+
+if (btnSyncDiscord) {
+  btnSyncDiscord.addEventListener("click", async () => {
+    btnSyncDiscord.disabled = true;
+    try {
+      const res = await api("/api/discord/sync", { method: "POST" });
+      const count = res.synced_messages || 0;
+      const attCount = res.synced_attachments || 0;
+      showToast(
+        count > 0
+          ? `Synced ${count} Discord message(s) and ${attCount} attachment(s)!`
+          : "Discord is already up to date."
+      );
+      if (count > 0) {
+        await renderRoute();
+      }
+    } catch (err) {
+      showToast(err.message, true);
+    } finally {
+      btnSyncDiscord.disabled = false;
+    }
+  });
+}
+
+refreshDiscordSyncButton();
 
 /* Tab presence tracking for --auto-stop mode */
 const CLIENT_ID =
