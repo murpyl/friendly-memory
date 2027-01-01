@@ -150,3 +150,130 @@ def test_discord_sync_api_status_and_validation(tmp_path: Path) -> None:
     r_sync = client.post("/api/discord/sync")
     assert r_sync.status_code == 400
     assert "Bot Token" in r_sync.json()["detail"]
+
+
+def test_calendar_png_rendering_and_discord_summary_post() -> None:
+    from datetime import date
+
+    from friendly_memory.calendar_image import (
+        render_month_calendar_png,
+        render_year_heatmap_png,
+    )
+    from friendly_memory.discord_summary import post_discord_calendar_summary
+
+    days = {
+        "2026-12-30": {"date": "2026-12-30", "rating": 9, "notes": "Great sunset", "attachments": []},
+        "2026-12-31": {"date": "2026-12-31", "rating": 7, "notes": "Quiet evening", "attachments": []},
+    }
+    stats = {"total_logged": 2, "average_all": 8.0, "average_30d": 8.0, "current_streak": 2}
+
+    year_png = render_year_heatmap_png(days, year=2026, stats=stats)
+    month_png = render_month_calendar_png(days, year=2026, month=12)
+    assert year_png.startswith(b"\x89PNG\r\n\x1a\n")
+    assert month_png.startswith(b"\x89PNG\r\n\x1a\n")
+
+    posted = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "id": "500",
+                        "content": "9/10 Great sunset",
+                        "timestamp": "2026-12-31T06:10:00+00:00",
+                        "author": {"id": "999", "bot": False},
+                        "attachments": [],
+                    }
+                ],
+            )
+        if request.method == "POST":
+            posted.append(request.content)
+            return httpx.Response(200, json={"id": "501"})
+        return httpx.Response(404)
+
+    async def run() -> str:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await post_discord_calendar_summary(
+                "bot-token",
+                "123456789012345678",
+                tz_name="America/Los_Angeles",
+                reference_date=date(2026, 12, 31),
+                http_client=client,
+            )
+
+    detail = asyncio.run(run())
+    assert "1 logged day" in detail
+    assert len(posted) == 1
+    assert b"month-calendar.png" in posted[0]
+    assert b"year-heatmap.png" in posted[0]
+
+
+def test_discord_sync_preserves_newer_web_rating_and_retries_failed_attachment(
+    tmp_path: Path,
+) -> None:
+    cfg = AppConfig.from_env(data_dir=tmp_path / "data")
+    cfg.ensure_dirs()
+    db = Database(cfg.db_path)
+    db.save_notification_settings(
+        {
+            "timezone": "UTC",
+            "discord": {
+                "bot_token": "tok",
+                "channel_id": "123456789012345678",
+            },
+        }
+    )
+    # Web edit saved with current UTC timestamp (newer than 2025 message)
+    db.upsert_day("2025-01-10", 9, "Web correction")
+
+    cdn_attempts = {"count": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "discord.com":
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "id": "201",
+                        "content": "4/10 Older discord reply",
+                        "timestamp": "2025-01-10T22:00:00+00:00",
+                        "author": {"id": "999", "bot": False},
+                        "attachments": [
+                            {
+                                "url": "https://cdn.discordapp.com/attachments/1/2/pic.png",
+                                "filename": "pic.png",
+                                "content_type": "image/png",
+                            }
+                        ],
+                    }
+                ],
+            )
+        if request.url.host == "cdn.discordapp.com":
+            cdn_attempts["count"] += 1
+            if cdn_attempts["count"] == 1:
+                return httpx.Response(503)
+            return httpx.Response(200, content=b"\x89PNG\r\n\x1a\nretryok")
+        return httpx.Response(404)
+
+    async def run() -> tuple[dict, dict]:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            first = await sync_discord_channel(db, cfg, http_client=client)
+            second = await sync_discord_channel(db, cfg, http_client=client)
+            return first, second
+
+    first, second = asyncio.run(run())
+    # First attempt failed CDN download, so message was NOT marked synced
+    assert first["synced_messages"] == 0
+    assert first["synced_attachments"] == 0
+    # Second attempt succeeded and imported the attachment
+    assert second["synced_messages"] == 1
+    assert second["synced_attachments"] == 1
+
+    # Newer web rating (9) was preserved instead of overwritten by older Discord rating (4)
+    day = db.get_day("2025-01-10")
+    assert day is not None
+    assert day["rating"] == 9
+    assert len(day["attachments"]) == 1
+

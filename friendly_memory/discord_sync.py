@@ -6,7 +6,7 @@ import os
 import re
 import uuid
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -144,8 +144,9 @@ async def _download_attachment(
     try:
         async with client.stream("GET", url, follow_redirects=False) as resp:
             if resp.status_code < 200 or resp.status_code >= 300:
-                logger.warning("Discord attachment download returned HTTP %s", resp.status_code)
-                return None
+                raise DiscordSyncError(
+                    f"Discord attachment download returned HTTP {resp.status_code}"
+                )
             with dest.open("wb") as out:
                 async for chunk in resp.aiter_bytes(64 * 1024):
                     size += len(chunk)
@@ -251,6 +252,17 @@ async def sync_discord_channel(
                 continue
 
             existing = db.get_day(parsed.day_date)
+            msg_dt = datetime.fromisoformat(timestamp_str.replace("Z", "+00:00"))
+            existing_is_newer = False
+            if existing and existing.get("rating") is not None and existing.get("updated_at"):
+                try:
+                    existing_dt = datetime.fromisoformat(
+                        str(existing["updated_at"]).replace("Z", "+00:00")
+                    )
+                    existing_is_newer = existing_dt > msg_dt
+                except ValueError:
+                    existing_is_newer = False
+
             if parsed.rating is not None:
                 merged_notes = parsed.notes
                 if existing and existing.get("notes") and parsed.notes:
@@ -260,7 +272,12 @@ async def sync_discord_channel(
                         merged_notes = existing["notes"]
                 elif existing and existing.get("notes") and not parsed.notes:
                     merged_notes = existing["notes"]
-                db.upsert_day(parsed.day_date, parsed.rating, merged_notes)
+                final_rating = (
+                    int(existing["rating"])
+                    if existing_is_newer and existing is not None
+                    else parsed.rating
+                )
+                db.upsert_day(parsed.day_date, final_rating, merged_notes)
             else:
                 db.ensure_day_exists(parsed.day_date)
                 if parsed.notes and existing and existing.get("rating") is not None:
@@ -272,22 +289,35 @@ async def sync_discord_channel(
                     db.upsert_day(parsed.day_date, existing["rating"], merged_notes)
 
             config.ensure_dirs()
+            attachment_failed = False
+            existing_att_keys = {
+                (a["filename"], a["size_bytes"])
+                for a in (existing.get("attachments") if existing else [])
+            }
             for att in raw_attachments:
                 if not isinstance(att, dict):
                     continue
                 att_url = str(att.get("url") or "")
                 if not att_url:
                     continue
-                downloaded = await _download_attachment(
-                    client,
-                    att_url,
-                    str(att.get("filename") or "attachment"),
-                    att.get("content_type"),
-                    config.uploads_dir,
-                    config.max_upload_bytes,
-                )
+                try:
+                    downloaded = await _download_attachment(
+                        client,
+                        att_url,
+                        str(att.get("filename") or "attachment"),
+                        att.get("content_type"),
+                        config.uploads_dir,
+                        config.max_upload_bytes,
+                    )
+                except (DiscordSyncError, httpx.HTTPError) as exc:
+                    logger.warning("Transient error downloading Discord attachment: %s", exc)
+                    attachment_failed = True
+                    continue
                 if downloaded is not None:
                     safe_name, stored_name, resolved_ct, size = downloaded
+                    if (safe_name, size) in existing_att_keys:
+                        (config.uploads_dir / stored_name).unlink(missing_ok=True)
+                        continue
                     db.add_attachment(
                         attachment_id=uuid.uuid4().hex,
                         day_date=parsed.day_date,
@@ -296,10 +326,12 @@ async def sync_discord_channel(
                         content_type=resolved_ct,
                         size_bytes=size,
                     )
+                    existing_att_keys.add((safe_name, size))
                     synced_attachments += 1
 
-            db.mark_discord_message_synced(msg_id, parsed.day_date)
-            synced_messages += 1
+            if not attachment_failed:
+                db.mark_discord_message_synced(msg_id, parsed.day_date)
+                synced_messages += 1
             touched_days.add(parsed.day_date)
 
         return {
@@ -312,3 +344,137 @@ async def sync_discord_channel(
     finally:
         if owns_client:
             await client.aclose()
+
+
+def compute_stats_from_days(
+    days_by_date: dict[str, dict[str, Any]],
+    *,
+    reference_date: date | None = None,
+) -> dict[str, Any]:
+    """Compute logged count, averages, and current streak from a days_by_date map."""
+    rated = [
+        (d, int(info["rating"]))
+        for d, info in days_by_date.items()
+        if info.get("rating") is not None
+    ]
+    rated.sort(key=lambda pair: pair[0])
+    total_logged = len(rated)
+    avg_all = round(sum(r for _, r in rated) / total_logged, 2) if total_logged else None
+
+    ref = reference_date or date.today()
+    ref_iso = ref.isoformat()
+    cutoff_30 = (ref - timedelta(days=29)).isoformat()
+    recent_ratings = [r for d, r in rated if cutoff_30 <= d <= ref_iso]
+    avg_30 = round(sum(recent_ratings) / len(recent_ratings), 2) if recent_ratings else None
+
+    logged_set = {d for d, _ in rated}
+    streak = 0
+    cursor = ref
+    if cursor.isoformat() not in logged_set:
+        cursor = cursor - timedelta(days=1)
+    while cursor.isoformat() in logged_set:
+        streak += 1
+        cursor = cursor - timedelta(days=1)
+
+    return {
+        "total_logged": total_logged,
+        "average_all": avg_all,
+        "average_30d": avg_30,
+        "current_streak": streak,
+    }
+
+
+async def fetch_discord_channel_days(
+    bot_token: str,
+    channel_id: str,
+    *,
+    tz_name: str = "America/Los_Angeles",
+    allowed_user_id: str = "",
+    max_messages: int = 500,
+    http_client: httpx.AsyncClient | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Read recent channel history directly from Discord REST API without SQLite."""
+    token = bot_token.strip()
+    chan = channel_id.strip()
+    if not token or not chan:
+        raise DiscordSyncError("Discord Bot Token and Channel ID are required.")
+    if not CHANNEL_ID_RE.match(chan):
+        raise DiscordSyncError("Discord Channel ID must be a numeric snowflake ID.")
+
+    headers = {
+        "Authorization": f"Bot {token}",
+        "User-Agent": "FriendlyMemory/0.1",
+    }
+    url = f"{DISCORD_API_BASE}/channels/{chan}/messages"
+
+    owns_client = http_client is None
+    client = http_client or httpx.AsyncClient(timeout=20.0)
+    raw_messages: list[dict[str, Any]] = []
+    before_id: str | None = None
+    try:
+        while len(raw_messages) < max_messages:
+            batch_limit = min(100, max_messages - len(raw_messages))
+            params: dict[str, Any] = {"limit": batch_limit}
+            if before_id:
+                params["before"] = before_id
+            resp = await client.get(url, headers=headers, params=params)
+            if resp.status_code == 401:
+                raise DiscordSyncError("Discord rejected the Bot Token (HTTP 401).")
+            if resp.status_code == 403:
+                raise DiscordSyncError(
+                    "Bot lacks permission to read this channel (HTTP 403)."
+                )
+            if resp.status_code < 200 or resp.status_code >= 300:
+                raise DiscordSyncError(f"Discord API returned HTTP {resp.status_code}.")
+            batch = resp.json()
+            if not isinstance(batch, list) or not batch:
+                break
+            raw_messages.extend(m for m in batch if isinstance(m, dict))
+            if len(batch) < batch_limit:
+                break
+            before_id = str(batch[-1].get("id") or "")
+            if not before_id:
+                break
+    finally:
+        if owns_client:
+            await client.aclose()
+
+    days: dict[str, dict[str, Any]] = {}
+    for msg in reversed(raw_messages):
+        author = msg.get("author") or {}
+        if author.get("bot") or msg.get("webhook_id"):
+            continue
+        if allowed_user_id and str(author.get("id") or "") != allowed_user_id:
+            continue
+        ts = str(msg.get("timestamp") or "")
+        if not ts:
+            continue
+        raw_atts = msg.get("attachments") or []
+        default_date = _message_local_date(ts, tz_name)
+        parsed = parse_discord_message(
+            str(msg.get("content") or ""),
+            default_date=default_date,
+            has_attachments=bool(raw_atts),
+        )
+        if parsed is None:
+            continue
+        entry = days.setdefault(
+            parsed.day_date,
+            {"date": parsed.day_date, "rating": None, "notes": "", "attachments": []},
+        )
+        if parsed.rating is not None:
+            entry["rating"] = parsed.rating
+        if parsed.notes:
+            if entry["notes"] and parsed.notes not in entry["notes"]:
+                entry["notes"] = f"{entry['notes']}\n{parsed.notes}"
+            elif not entry["notes"]:
+                entry["notes"] = parsed.notes
+        for att in raw_atts:
+            if isinstance(att, dict) and att.get("url"):
+                entry["attachments"].append(
+                    {
+                        "filename": str(att.get("filename") or "attachment"),
+                        "url": str(att["url"]),
+                    }
+                )
+    return days

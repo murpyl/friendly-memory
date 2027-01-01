@@ -1046,7 +1046,21 @@ async function renderSettingsPage() {
       syncNowBtn.addEventListener("click", async () => {
         syncNowBtn.disabled = true;
         try {
-          await saveSettings();
+          const discordPayload = {
+            discord: {
+              webhook_url: document.getElementById("discord-webhook").value.trim(),
+              bot_token: document.getElementById("discord-bot-token").value.trim(),
+              channel_id: document.getElementById("discord-channel-id").value.trim(),
+              allowed_user_id: document.getElementById("discord-allowed-user").value.trim(),
+              auto_sync_on_startup: document.getElementById("discord-auto-sync").checked,
+            },
+          };
+          const updated = await api("/api/settings/notifications", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(discordPayload),
+          });
+          settings = updated.settings;
           refreshDiscordSyncButton();
           const res = await api("/api/discord/sync", { method: "POST" });
           const count = res.synced_messages || 0;
@@ -1141,7 +1155,7 @@ if (btnSyncDiscord) {
           ? `Synced ${count} Discord message(s) and ${attCount} attachment(s)!`
           : "Discord is already up to date."
       );
-      if (count > 0) {
+      if (count > 0 && window.location.pathname === "/") {
         await renderRoute();
       }
     } catch (err) {
