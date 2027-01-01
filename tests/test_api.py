@@ -196,3 +196,47 @@ def test_stats_exclude_future_dates_from_30d_average(tmp_path: Path) -> None:
     assert stats["average_30d"] == 8.0
     assert stats["average_all"] == 5.0
 
+
+def test_auto_stop_monitor_triggers_after_last_tab_closes(tmp_path: Path) -> None:
+    from friendly_memory.app import AutoStopMonitor
+
+    stopped = []
+    monitor = AutoStopMonitor(
+        on_shutdown=lambda: stopped.append(True),
+        grace_seconds=5.0,
+        stale_seconds=180.0,
+    )
+    cfg = AppConfig.from_env(data_dir=tmp_path / "data")
+    app = create_app(cfg, enable_scheduler=False, auto_stop_monitor=monitor)
+    client = TestClient(app)
+
+    # Before any tab connects, does not stop
+    assert monitor.check_once(now=100.0) is False
+
+    # Tab connects via API
+    r = client.post("/api/client/heartbeat", json={"client_id": "tab-1"})
+    assert r.status_code == 200
+    assert r.json()["auto_stop"] is True
+
+    # Background tab with throttled 60s heartbeats stays alive
+    monitor.heartbeat("tab-1", now=100.0)
+    assert monitor.check_once(now=165.0) is False  # 65s gap (< 180s stale window)
+    assert stopped == []
+
+    # Simulate explicit disconnect and grace period
+    monitor.disconnect("tab-1", now=170.0)
+    assert monitor.check_once(now=173.0) is False  # only 3s elapsed (< 5s grace)
+    assert monitor.check_once(now=175.0) is True   # 5s elapsed -> shutdown triggered
+    assert stopped == [True]
+
+
+def test_format_browser_host_handles_ipv6() -> None:
+    from friendly_memory.__main__ import format_browser_host
+
+    assert format_browser_host("127.0.0.1") == "127.0.0.1"
+    assert format_browser_host("0.0.0.0") == "127.0.0.1"
+    assert format_browser_host("::") == "[::1]"
+    assert format_browser_host("::1") == "[::1]"
+    assert format_browser_host("[::1]") == "[::1]"
+
+

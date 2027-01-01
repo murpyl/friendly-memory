@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+import asyncio
 import mimetypes
 import re
+import time
 import uuid
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
@@ -15,6 +17,7 @@ from pydantic import BaseModel, Field
 
 from .config import AppConfig
 from .db import Database
+from .discord_sync import DiscordSyncError, get_discord_sync_config, sync_discord_channel
 from .notifications import (
     NotificationError,
     NotificationScheduler,
@@ -66,10 +69,96 @@ class NotificationSettingsUpdate(BaseModel):
     email: dict[str, Any] | None = None
 
 
+class ClientSignalRequest(BaseModel):
+    client_id: str = Field(..., min_length=1, max_length=128)
+
+
+class AutoStopMonitor:
+    """Stops the server shortly after the last connected browser tab closes."""
+
+    def __init__(
+        self,
+        on_shutdown: Callable[[], None],
+        *,
+        grace_seconds: float = 5.0,
+        stale_seconds: float = 180.0,
+        poll_seconds: float = 1.0,
+    ) -> None:
+        self.on_shutdown = on_shutdown
+        self.grace_seconds = grace_seconds
+        self.stale_seconds = stale_seconds
+        self.poll_seconds = poll_seconds
+        self.active_clients: dict[str, float] = {}
+        self.ever_connected = False
+        self.last_empty_at: float | None = None
+        self.triggered = False
+        self._task: asyncio.Task[None] | None = None
+        self._stop_event = asyncio.Event()
+
+    def heartbeat(self, client_id: str, now: float | None = None) -> None:
+        ts = time.monotonic() if now is None else now
+        self.active_clients[client_id] = ts
+        self.ever_connected = True
+        self.last_empty_at = None
+
+    def disconnect(self, client_id: str, now: float | None = None) -> None:
+        ts = time.monotonic() if now is None else now
+        self.active_clients.pop(client_id, None)
+        if self.ever_connected and not self.active_clients and self.last_empty_at is None:
+            self.last_empty_at = ts
+
+    def check_once(self, now: float | None = None) -> bool:
+        if self.triggered:
+            return False
+        ts = time.monotonic() if now is None else now
+        stale = [
+            cid
+            for cid, seen in self.active_clients.items()
+            if ts - seen > self.stale_seconds
+        ]
+        for cid in stale:
+            self.active_clients.pop(cid, None)
+        if not self.ever_connected or self.active_clients:
+            return False
+        if self.last_empty_at is None:
+            self.last_empty_at = ts
+            return False
+        if ts - self.last_empty_at >= self.grace_seconds:
+            self.triggered = True
+            self.on_shutdown()
+            return True
+        return False
+
+    def start(self) -> None:
+        if self._task is None or self._task.done():
+            self._stop_event.clear()
+            self._task = asyncio.create_task(self._run_loop())
+
+    async def stop(self) -> None:
+        self._stop_event.set()
+        if self._task is not None:
+            self._task.cancel()
+            try:
+                await self._task
+            except asyncio.CancelledError:
+                pass
+            self._task = None
+
+    async def _run_loop(self) -> None:
+        while not self._stop_event.is_set():
+            if self.check_once():
+                return
+            try:
+                await asyncio.wait_for(self._stop_event.wait(), timeout=self.poll_seconds)
+            except asyncio.TimeoutError:
+                continue
+
+
 def create_app(
     config: AppConfig | None = None,
     *,
     enable_scheduler: bool = True,
+    auto_stop_monitor: AutoStopMonitor | None = None,
 ) -> FastAPI:
     cfg = config or AppConfig.from_env()
     cfg.ensure_dirs()
@@ -78,11 +167,35 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        startup_sync_task: asyncio.Task[None] | None = None
         if enable_scheduler:
             scheduler.start()
+        if auto_stop_monitor is not None:
+            auto_stop_monitor.start()
+        discord_cfg = get_discord_sync_config(db)
+        if (
+            discord_cfg["auto_sync_on_startup"]
+            and discord_cfg["bot_token"]
+            and discord_cfg["channel_id"]
+        ):
+            async def _startup_discord_sync() -> None:
+                try:
+                    await sync_discord_channel(db, cfg)
+                except Exception:
+                    pass
+
+            startup_sync_task = asyncio.create_task(_startup_discord_sync())
         try:
             yield
         finally:
+            if startup_sync_task is not None and not startup_sync_task.done():
+                startup_sync_task.cancel()
+                try:
+                    await startup_sync_task
+                except asyncio.CancelledError:
+                    pass
+            if auto_stop_monitor is not None:
+                await auto_stop_monitor.stop()
             if enable_scheduler:
                 await scheduler.stop()
 
@@ -90,10 +203,38 @@ def create_app(
     app.state.config = cfg
     app.state.db = db
     app.state.scheduler = scheduler
+    app.state.auto_stop_monitor = auto_stop_monitor
 
     @app.get("/api/health")
     async def health() -> dict[str, str]:
         return {"status": "ok"}
+
+    @app.post("/api/client/heartbeat")
+    async def client_heartbeat(body: ClientSignalRequest) -> dict[str, Any]:
+        if auto_stop_monitor is not None:
+            auto_stop_monitor.heartbeat(body.client_id)
+        return {"ok": True, "auto_stop": auto_stop_monitor is not None}
+
+    @app.post("/api/client/disconnect")
+    async def client_disconnect(body: ClientSignalRequest) -> dict[str, Any]:
+        if auto_stop_monitor is not None:
+            auto_stop_monitor.disconnect(body.client_id)
+        return {"ok": True}
+
+    @app.get("/api/discord/status")
+    async def discord_sync_status() -> dict[str, Any]:
+        discord_cfg = get_discord_sync_config(db)
+        return {
+            "configured": bool(discord_cfg["bot_token"] and discord_cfg["channel_id"]),
+            "auto_sync_on_startup": discord_cfg["auto_sync_on_startup"],
+        }
+
+    @app.post("/api/discord/sync")
+    async def discord_sync() -> dict[str, Any]:
+        try:
+            return await sync_discord_channel(db, cfg)
+        except DiscordSyncError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/days")
     async def list_days(

@@ -7,6 +7,7 @@ import sys
 from datetime import datetime, timezone
 from typing import Any
 
+from .discord_summary import post_discord_calendar_summary
 from .notifications import NotificationError, get_zoneinfo, send_notification
 
 
@@ -37,6 +38,25 @@ def settings_from_env() -> dict[str, Any]:
             "use_tls": (os.environ.get("SMTP_USE_TLS") or "true").strip().lower() != "false",
         },
     }
+
+
+def _has_reminder_channel_configured(settings: dict[str, Any]) -> bool:
+    channel = settings.get("channel", "ntfy")
+    if channel == "ntfy":
+        return bool((settings.get("ntfy") or {}).get("topic"))
+    if channel == "discord":
+        return bool((settings.get("discord") or {}).get("webhook_url"))
+    if channel == "telegram":
+        tg = settings.get("telegram") or {}
+        return bool(tg.get("bot_token") and tg.get("chat_id"))
+    if channel == "email":
+        em = settings.get("email") or {}
+        return bool(
+            em.get("smtp_host")
+            and (em.get("from_email") or em.get("username"))
+            and em.get("to_email")
+        )
+    return True
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -77,13 +97,41 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     day_date = local_now.date().isoformat()
-    try:
-        detail = asyncio.run(send_notification(settings, day_date, is_test=args.force))
-        print(detail)
-        return 0
-    except NotificationError as exc:
-        print(f"Error: {exc}", file=sys.stderr)
+    bot_token = (os.environ.get("DISCORD_BOT_TOKEN") or "").strip()
+    channel_id = (os.environ.get("DISCORD_CHANNEL_ID") or "").strip()
+    has_discord_bot = bool(bot_token and channel_id)
+    has_reminder = _has_reminder_channel_configured(settings)
+
+    notif_failed = False
+    if has_reminder or not has_discord_bot:
+        try:
+            detail = asyncio.run(send_notification(settings, day_date, is_test=args.force))
+            print(detail)
+        except NotificationError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            notif_failed = True
+
+    summary_failed = False
+    if has_discord_bot:
+        allowed_user_id = (os.environ.get("DISCORD_ALLOWED_USER_ID") or "").strip()
+        try:
+            summary_detail = asyncio.run(
+                post_discord_calendar_summary(
+                    bot_token,
+                    channel_id,
+                    tz_name=settings["timezone"],
+                    allowed_user_id=allowed_user_id,
+                    reference_date=local_now.date(),
+                )
+            )
+            print(summary_detail)
+        except Exception as exc:
+            print(f"Warning: Discord calendar summary failed: {exc}", file=sys.stderr)
+            summary_failed = True
+
+    if notif_failed or (not has_reminder and summary_failed):
         return 1
+    return 0
 
 
 if __name__ == "__main__":

@@ -21,6 +21,10 @@ DEFAULT_NOTIFICATION_SETTINGS: dict[str, Any] = {
     },
     "discord": {
         "webhook_url": "",
+        "bot_token": "",
+        "channel_id": "",
+        "allowed_user_id": "",
+        "auto_sync_on_startup": True,
     },
     "telegram": {
         "bot_token": "",
@@ -105,6 +109,12 @@ class Database:
 
                 CREATE INDEX IF NOT EXISTS idx_notification_log_day_date
                     ON notification_log(day_date);
+
+                CREATE TABLE IF NOT EXISTS discord_synced_messages (
+                    message_id TEXT PRIMARY KEY,
+                    day_date TEXT NOT NULL,
+                    synced_at TEXT NOT NULL
+                );
                 """
             )
 
@@ -409,3 +419,22 @@ class Database:
                 (limit,),
             ).fetchall()
             return [dict(r) for r in rows]
+
+    def is_discord_message_synced(self, message_id: str) -> bool:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM discord_synced_messages WHERE message_id = ? LIMIT 1",
+                (message_id,),
+            ).fetchone()
+            return row is not None
+
+    def mark_discord_message_synced(self, message_id: str, day_date: str) -> None:
+        now = utc_now_iso()
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO discord_synced_messages (message_id, day_date, synced_at)
+                VALUES (?, ?, ?)
+                """,
+                (message_id, day_date, now),
+            )
