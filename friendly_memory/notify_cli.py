@@ -78,16 +78,23 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     day_date = local_now.date().isoformat()
+    bot_token = (os.environ.get("DISCORD_BOT_TOKEN") or "").strip()
+    channel_id = (os.environ.get("DISCORD_CHANNEL_ID") or "").strip()
+    has_discord_bot = bool(bot_token and channel_id)
+
+    notif_error: Exception | None = None
     try:
         detail = asyncio.run(send_notification(settings, day_date, is_test=args.force))
         print(detail)
     except NotificationError as exc:
-        print(f"Error: {exc}", file=sys.stderr)
-        return 1
+        notif_error = exc
+        if not has_discord_bot:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+        print(f"Notice: skipping ping notification ({exc})", file=sys.stderr)
 
-    bot_token = (os.environ.get("DISCORD_BOT_TOKEN") or "").strip()
-    channel_id = (os.environ.get("DISCORD_CHANNEL_ID") or "").strip()
-    if bot_token and channel_id:
+    summary_ok = False
+    if has_discord_bot:
         allowed_user_id = (os.environ.get("DISCORD_ALLOWED_USER_ID") or "").strip()
         try:
             summary_detail = asyncio.run(
@@ -100,9 +107,12 @@ def main(argv: list[str] | None = None) -> int:
                 )
             )
             print(summary_detail)
+            summary_ok = True
         except Exception as exc:
             print(f"Warning: Discord calendar summary failed: {exc}", file=sys.stderr)
 
+    if notif_error is not None and not summary_ok:
+        return 1
     return 0
 
 
