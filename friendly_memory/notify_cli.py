@@ -7,6 +7,7 @@ import sys
 from datetime import datetime, timezone
 from typing import Any
 
+from .discord_summary import post_discord_calendar_summary
 from .notifications import NotificationError, get_zoneinfo, send_notification
 
 
@@ -80,10 +81,29 @@ def main(argv: list[str] | None = None) -> int:
     try:
         detail = asyncio.run(send_notification(settings, day_date, is_test=args.force))
         print(detail)
-        return 0
     except NotificationError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
+
+    bot_token = (os.environ.get("DISCORD_BOT_TOKEN") or "").strip()
+    channel_id = (os.environ.get("DISCORD_CHANNEL_ID") or "").strip()
+    if bot_token and channel_id:
+        allowed_user_id = (os.environ.get("DISCORD_ALLOWED_USER_ID") or "").strip()
+        try:
+            summary_detail = asyncio.run(
+                post_discord_calendar_summary(
+                    bot_token,
+                    channel_id,
+                    tz_name=settings["timezone"],
+                    allowed_user_id=allowed_user_id,
+                    reference_date=local_now.date(),
+                )
+            )
+            print(summary_detail)
+        except Exception as exc:
+            print(f"Warning: Discord calendar summary failed: {exc}", file=sys.stderr)
+
+    return 0
 
 
 if __name__ == "__main__":

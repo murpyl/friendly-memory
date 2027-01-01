@@ -10,10 +10,13 @@ dependencies = [
     "python-multipart>=0.0.9",
     "httpx>=0.27.0",
     "tzdata>=2024.1",
+    "pillow>=10.0.0",
+    "discord.py>=2.4.0",
 ]
 
 [project.scripts]
 friendly-memory = "friendly_memory.__main__:main"
+friendly-memory-bot = "friendly_memory.discord_bot:main"
 
 [dependency-groups]
 dev = [
