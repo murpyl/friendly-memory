@@ -51,7 +51,11 @@ def _has_reminder_channel_configured(settings: dict[str, Any]) -> bool:
         return bool(tg.get("bot_token") and tg.get("chat_id"))
     if channel == "email":
         em = settings.get("email") or {}
-        return bool(em.get("smtp_host") and em.get("from_email") and em.get("to_email"))
+        return bool(
+            em.get("smtp_host")
+            and (em.get("from_email") or em.get("username"))
+            and em.get("to_email")
+        )
     return True
 
 
