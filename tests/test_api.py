@@ -231,3 +231,13 @@ def test_auto_stop_monitor_triggers_after_last_tab_closes(tmp_path: Path) -> Non
     assert stopped == [True]
 
 
+def test_format_browser_host_handles_ipv6() -> None:
+    from friendly_memory.__main__ import format_browser_host
+
+    assert format_browser_host("127.0.0.1") == "127.0.0.1"
+    assert format_browser_host("0.0.0.0") == "127.0.0.1"
+    assert format_browser_host("::") == "[::1]"
+    assert format_browser_host("::1") == "[::1]"
+    assert format_browser_host("[::1]") == "[::1]"
+
+

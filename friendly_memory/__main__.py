@@ -13,6 +13,16 @@ from .app import AutoStopMonitor, create_app
 from .config import AppConfig
 
 
+def format_browser_host(host: str) -> str:
+    if host == "0.0.0.0":
+        return "127.0.0.1"
+    if host == "::":
+        return "[::1]"
+    if ":" in host and not host.startswith("["):
+        return f"[{host}]"
+    return host
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         prog="friendly-memory",
@@ -61,7 +71,7 @@ def main() -> None:
     server_holder["server"] = server
 
     if args.open:
-        browser_host = "127.0.0.1" if cfg.host in {"0.0.0.0", "::"} else cfg.host
+        browser_host = format_browser_host(cfg.host)
         url = f"http://{browser_host}:{cfg.port}/day/{date.today().isoformat()}"
         threading.Timer(0.6, webbrowser.open, args=(url,)).start()
 
