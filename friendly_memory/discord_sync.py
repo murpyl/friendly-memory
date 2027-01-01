@@ -221,6 +221,7 @@ async def sync_discord_channel(
         synced_attachments = 0
         skipped_messages = 0
         touched_days: set[str] = set()
+        pre_sync_updated_at: dict[str, datetime | None] = {}
 
         for msg in messages_chrono:
             if not isinstance(msg, dict):
@@ -251,17 +252,53 @@ async def sync_discord_channel(
                 skipped_messages += 1
                 continue
 
-            existing = db.get_day(parsed.day_date)
-            msg_dt = datetime.fromisoformat(timestamp_str.replace("Z", "+00:00"))
-            existing_is_newer = False
-            if existing and existing.get("rating") is not None and existing.get("updated_at"):
+            # Download all attachments before mutating the database so a transient CDN
+            # failure cleanly retries on the next sync without partial writes or duplicates.
+            config.ensure_dirs()
+            downloaded_files: list[tuple[str, str, str, int]] = []
+            attachment_failed = False
+            for att in raw_attachments:
+                if not isinstance(att, dict):
+                    continue
+                att_url = str(att.get("url") or "")
+                if not att_url:
+                    continue
                 try:
-                    existing_dt = datetime.fromisoformat(
-                        str(existing["updated_at"]).replace("Z", "+00:00")
+                    downloaded = await _download_attachment(
+                        client,
+                        att_url,
+                        str(att.get("filename") or "attachment"),
+                        att.get("content_type"),
+                        config.uploads_dir,
+                        config.max_upload_bytes,
                     )
-                    existing_is_newer = existing_dt > msg_dt
-                except ValueError:
-                    existing_is_newer = False
+                except (DiscordSyncError, httpx.HTTPError) as exc:
+                    logger.warning("Transient error downloading Discord attachment: %s", exc)
+                    attachment_failed = True
+                    break
+                if downloaded is not None:
+                    downloaded_files.append(downloaded)
+
+            if attachment_failed:
+                for _, stored_name, _, _ in downloaded_files:
+                    (config.uploads_dir / stored_name).unlink(missing_ok=True)
+                continue
+
+            existing = db.get_day(parsed.day_date)
+            if parsed.day_date not in pre_sync_updated_at:
+                pre_dt: datetime | None = None
+                if existing and existing.get("rating") is not None and existing.get("updated_at"):
+                    try:
+                        pre_dt = datetime.fromisoformat(
+                            str(existing["updated_at"]).replace("Z", "+00:00")
+                        )
+                    except ValueError:
+                        pre_dt = None
+                pre_sync_updated_at[parsed.day_date] = pre_dt
+
+            msg_dt = datetime.fromisoformat(timestamp_str.replace("Z", "+00:00"))
+            pre_dt = pre_sync_updated_at[parsed.day_date]
+            existing_is_newer = pre_dt is not None and pre_dt > msg_dt
 
             if parsed.rating is not None:
                 merged_notes = parsed.notes
@@ -281,57 +318,27 @@ async def sync_discord_channel(
             else:
                 db.ensure_day_exists(parsed.day_date)
                 if parsed.notes and existing and existing.get("rating") is not None:
-                    merged_notes = (
-                        f"{existing['notes']}\n{parsed.notes}"
-                        if existing.get("notes")
-                        else parsed.notes
-                    )
-                    db.upsert_day(parsed.day_date, existing["rating"], merged_notes)
+                    if parsed.notes not in (existing.get("notes") or ""):
+                        merged_notes = (
+                            f"{existing['notes']}\n{parsed.notes}"
+                            if existing.get("notes")
+                            else parsed.notes
+                        )
+                        db.upsert_day(parsed.day_date, existing["rating"], merged_notes)
 
-            config.ensure_dirs()
-            attachment_failed = False
-            existing_att_keys = {
-                (a["filename"], a["size_bytes"])
-                for a in (existing.get("attachments") if existing else [])
-            }
-            for att in raw_attachments:
-                if not isinstance(att, dict):
-                    continue
-                att_url = str(att.get("url") or "")
-                if not att_url:
-                    continue
-                try:
-                    downloaded = await _download_attachment(
-                        client,
-                        att_url,
-                        str(att.get("filename") or "attachment"),
-                        att.get("content_type"),
-                        config.uploads_dir,
-                        config.max_upload_bytes,
-                    )
-                except (DiscordSyncError, httpx.HTTPError) as exc:
-                    logger.warning("Transient error downloading Discord attachment: %s", exc)
-                    attachment_failed = True
-                    continue
-                if downloaded is not None:
-                    safe_name, stored_name, resolved_ct, size = downloaded
-                    if (safe_name, size) in existing_att_keys:
-                        (config.uploads_dir / stored_name).unlink(missing_ok=True)
-                        continue
-                    db.add_attachment(
-                        attachment_id=uuid.uuid4().hex,
-                        day_date=parsed.day_date,
-                        filename=safe_name,
-                        stored_name=stored_name,
-                        content_type=resolved_ct,
-                        size_bytes=size,
-                    )
-                    existing_att_keys.add((safe_name, size))
-                    synced_attachments += 1
+            for safe_name, stored_name, resolved_ct, size in downloaded_files:
+                db.add_attachment(
+                    attachment_id=uuid.uuid4().hex,
+                    day_date=parsed.day_date,
+                    filename=safe_name,
+                    stored_name=stored_name,
+                    content_type=resolved_ct,
+                    size_bytes=size,
+                )
+                synced_attachments += 1
 
-            if not attachment_failed:
-                db.mark_discord_message_synced(msg_id, parsed.day_date)
-                synced_messages += 1
+            db.mark_discord_message_synced(msg_id, parsed.day_date)
+            synced_messages += 1
             touched_days.add(parsed.day_date)
 
         return {
