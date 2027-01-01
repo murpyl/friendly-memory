@@ -179,13 +179,33 @@ def test_calendar_png_rendering_and_discord_summary_post() -> None:
             return httpx.Response(
                 200,
                 json=[
+                    # Newest first (Discord API order): separate photo follow-up after rating
+                    {
+                        "id": "502",
+                        "content": "",
+                        "timestamp": "2026-12-31T06:15:00+00:00",
+                        "author": {"id": "999", "bot": False},
+                        "attachments": [
+                            {
+                                "url": "https://cdn.discordapp.com/attachments/1/2/sunset.png",
+                                "filename": "sunset.png",
+                            }
+                        ],
+                    },
                     {
                         "id": "500",
                         "content": "9/10 Great sunset",
                         "timestamp": "2026-12-31T06:10:00+00:00",
                         "author": {"id": "999", "bot": False},
                         "attachments": [],
-                    }
+                    },
+                    {
+                        "id": "499",
+                        "content": "8/10 Earlier check-in",
+                        "timestamp": "2026-12-31T05:00:00+00:00",
+                        "author": {"id": "999", "bot": False},
+                        "attachments": [],
+                    },
                 ],
             )
         if request.method == "GET" and request.url.path.endswith("/channels/123456789012345678"):
@@ -210,7 +230,10 @@ def test_calendar_png_rendering_and_discord_summary_post() -> None:
     assert len(posted) == 1
     assert b"month-calendar.png" in posted[0]
     assert b"year-heatmap.png" in posted[0]
+    # Primary date links to the rating message (500), photo links to 502, earlier check-in to 499
     assert b"https://discord.com/channels/444555666/123456789012345678/500" in posted[0]
+    assert b"https://discord.com/channels/444555666/123456789012345678/502" in posted[0]
+    assert b"https://discord.com/channels/444555666/123456789012345678/499" in posted[0]
 
 
 def test_discord_sync_preserves_newer_web_rating_and_retries_failed_attachment(
@@ -279,4 +302,41 @@ def test_discord_sync_preserves_newer_web_rating_and_retries_failed_attachment(
     assert day is not None
     assert day["rating"] == 9
     assert len(day["attachments"]) == 1
+
+
+def test_build_summary_embed_respects_description_budget_without_truncating_links() -> None:
+    from datetime import date
+
+    from friendly_memory.discord_summary import MAX_EMBED_DESCRIPTION_LEN, build_summary_embed
+
+    days = {}
+    for d in range(1, 15):
+        day_str = f"2026-12-{d:02d}"
+        base_id = 100000000000000000 + d * 100
+        att_ids = [str(base_id + i) for i in range(1, 7)]
+        extra_ids = [str(base_id + 50 + i) for i in range(1, 5)]
+        days[day_str] = {
+            "date": day_str,
+            "rating": 8,
+            "notes": "Long detailed note about everything that happened today " * 3,
+            "attachments": [{"filename": f"p{i}.png", "url": "https://cdn.discordapp.com/x.png"} for i in range(6)],
+            "message_id": str(base_id),
+            "message_ids": [str(base_id), *att_ids, *extra_ids],
+            "attachment_message_ids": att_ids,
+        }
+    stats = {"total_logged": 14, "average_all": 8.0, "average_30d": 8.0, "current_streak": 14}
+    embed = build_summary_embed(
+        days,
+        stats,
+        reference_date=date(2026, 12, 14),
+        guild_id="111222333444555666",
+        channel_id="999888777666555444",
+    )
+    desc = embed["description"]
+    assert len(desc) <= MAX_EMBED_DESCRIPTION_LEN
+    # Every Markdown link in the description must be properly closed (no mid-URL slice)
+    assert desc.count("[") == desc.count("]")
+    assert desc.count("(") == desc.count(")")
+    assert "more" in desc
+
 

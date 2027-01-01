@@ -473,18 +473,25 @@ async def fetch_discord_channel_days(
                 "notes": "",
                 "attachments": [],
                 "message_id": "",
+                "message_ids": [],
+                "attachment_message_ids": [],
             },
         )
         msg_id = str(msg.get("id") or "")
-        if msg_id:
-            entry["message_id"] = msg_id
+        if msg_id and msg_id not in entry["message_ids"]:
+            entry["message_ids"].append(msg_id)
         if parsed.rating is not None:
             entry["rating"] = parsed.rating
+            if msg_id:
+                entry["message_id"] = msg_id
+        elif msg_id and not entry["message_id"]:
+            entry["message_id"] = msg_id
         if parsed.notes:
             if entry["notes"] and parsed.notes not in entry["notes"]:
                 entry["notes"] = f"{entry['notes']}\n{parsed.notes}"
             elif not entry["notes"]:
                 entry["notes"] = parsed.notes
+        added_att = False
         for att in raw_atts:
             if isinstance(att, dict) and att.get("url"):
                 entry["attachments"].append(
@@ -493,4 +500,7 @@ async def fetch_discord_channel_days(
                         "url": str(att["url"]),
                     }
                 )
+                added_att = True
+        if added_att and msg_id and msg_id not in entry["attachment_message_ids"]:
+            entry["attachment_message_ids"].append(msg_id)
     return days
