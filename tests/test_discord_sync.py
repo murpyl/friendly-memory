@@ -179,13 +179,33 @@ def test_calendar_png_rendering_and_discord_summary_post() -> None:
             return httpx.Response(
                 200,
                 json=[
+                    # Newest first (Discord API order): separate photo follow-up after rating
+                    {
+                        "id": "502",
+                        "content": "",
+                        "timestamp": "2026-12-31T06:15:00+00:00",
+                        "author": {"id": "999", "bot": False},
+                        "attachments": [
+                            {
+                                "url": "https://cdn.discordapp.com/attachments/1/2/sunset.png",
+                                "filename": "sunset.png",
+                            }
+                        ],
+                    },
                     {
                         "id": "500",
                         "content": "9/10 Great sunset",
                         "timestamp": "2026-12-31T06:10:00+00:00",
                         "author": {"id": "999", "bot": False},
                         "attachments": [],
-                    }
+                    },
+                    {
+                        "id": "499",
+                        "content": "8/10 Earlier check-in",
+                        "timestamp": "2026-12-31T05:00:00+00:00",
+                        "author": {"id": "999", "bot": False},
+                        "attachments": [],
+                    },
                 ],
             )
         if request.method == "GET" and request.url.path.endswith("/channels/123456789012345678"):
@@ -210,7 +230,10 @@ def test_calendar_png_rendering_and_discord_summary_post() -> None:
     assert len(posted) == 1
     assert b"month-calendar.png" in posted[0]
     assert b"year-heatmap.png" in posted[0]
+    # Primary date links to the rating message (500), photo links to 502, earlier check-in to 499
     assert b"https://discord.com/channels/444555666/123456789012345678/500" in posted[0]
+    assert b"https://discord.com/channels/444555666/123456789012345678/502" in posted[0]
+    assert b"https://discord.com/channels/444555666/123456789012345678/499" in posted[0]
 
 
 def test_discord_sync_preserves_newer_web_rating_and_retries_failed_attachment(

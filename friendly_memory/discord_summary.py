@@ -37,6 +37,45 @@ def _discord_jump_url(guild_id: str | None, channel_id: str | None, message_id: 
     return f"https://discord.com/channels/{guild_id}/{channel_id}/{message_id}"
 
 
+def _format_day_attachments_and_extras(
+    item: dict[str, Any],
+    *,
+    guild_id: str | None,
+    channel_id: str | None,
+    primary_msg_id: str | None,
+) -> str:
+    parts: list[str] = []
+    att_count = len(item.get("attachments") or [])
+    att_msg_ids = [
+        str(m) for m in (item.get("attachment_message_ids") or []) if m and str(m) != primary_msg_id
+    ]
+    if att_count:
+        file_word = "file" if att_count == 1 else "files"
+        if guild_id and channel_id and len(att_msg_ids) == 1:
+            att_url = _discord_jump_url(guild_id, channel_id, att_msg_ids[0])
+            parts.append(f" ([{att_count} {file_word}]({att_url}))")
+        elif guild_id and channel_id and len(att_msg_ids) > 1:
+            links = ", ".join(
+                f"[{idx}]({_discord_jump_url(guild_id, channel_id, mid)})"
+                for idx, mid in enumerate(att_msg_ids, start=1)
+            )
+            parts.append(f" ({att_count} {file_word}: {links})")
+        else:
+            parts.append(f" ({att_count} {file_word})")
+
+    linked_ids = {primary_msg_id, *att_msg_ids}
+    other_msg_ids = [
+        str(m) for m in (item.get("message_ids") or []) if m and str(m) not in linked_ids
+    ]
+    if guild_id and channel_id and other_msg_ids:
+        extra_links = ", ".join(
+            f"[+{idx}]({_discord_jump_url(guild_id, channel_id, mid)})"
+            for idx, mid in enumerate(other_msg_ids, start=1)
+        )
+        parts.append(f" [{extra_links}]")
+    return "".join(parts)
+
+
 def build_summary_embed(
     days_by_date: dict[str, dict[str, Any]],
     stats: dict[str, Any],
@@ -63,9 +102,16 @@ def build_summary_embed(
     ]
     if all_rated:
         best = max(all_rated, key=lambda d: (int(d["rating"]), d["date"]))
-        best_url = _discord_jump_url(guild_id, channel_id, best.get("message_id"))
+        best_msg_id = best.get("message_id") or None
+        best_url = _discord_jump_url(guild_id, channel_id, best_msg_id)
         best_date = f"[`{best['date']}`]({best_url})" if best_url else f"`{best['date']}`"
-        lines.append(f"**Best Day:** {best_date} (**{int(best['rating'])}/10**)")
+        best_extras = _format_day_attachments_and_extras(
+            best,
+            guild_id=guild_id,
+            channel_id=channel_id,
+            primary_msg_id=best_msg_id,
+        )
+        lines.append(f"**Best Day:** {best_date} (**{int(best['rating'])}/10**){best_extras}")
     lines.append("")
 
     if rated_days:
@@ -80,12 +126,17 @@ def build_summary_embed(
             note = " ".join((item.get("notes") or "").split())
             if len(note) > 120:
                 note = note[:119].rstrip() + "…"
-            att_count = len(item.get("attachments") or [])
-            att_suffix = f" ({att_count} file{'s' if att_count != 1 else ''})" if att_count else ""
             note_part = f" — {note}" if note else ""
-            jump_url = _discord_jump_url(guild_id, channel_id, item.get("message_id"))
+            primary_msg_id = item.get("message_id") or None
+            jump_url = _discord_jump_url(guild_id, channel_id, primary_msg_id)
             date_label = f"[`{item['date']}`]({jump_url})" if jump_url else f"`{item['date']}`"
-            lines.append(f"{_rating_dot(r)} {date_label} **{r}/10**{note_part}{att_suffix}")
+            extras = _format_day_attachments_and_extras(
+                item,
+                guild_id=guild_id,
+                channel_id=channel_id,
+                primary_msg_id=primary_msg_id,
+            )
+            lines.append(f"{_rating_dot(r)} {date_label} **{r}/10**{note_part}{extras}")
     else:
         lines.append(
             "No days logged yet! Reply in this channel with e.g. `8/10 Great day!` (and optional photos)."
