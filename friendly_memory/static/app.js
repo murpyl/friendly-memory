@@ -1069,7 +1069,7 @@ const CLIENT_ID =
     ? crypto.randomUUID()
     : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
-let presenceStream = null;
+let autoStopEnabled = false;
 let heartbeatTimer = null;
 
 function sendHeartbeat() {
@@ -1082,26 +1082,41 @@ function sendHeartbeat() {
     .catch(() => null);
 }
 
-sendHeartbeat().then((data) => {
-  if (!data || !data.auto_stop) return;
-  if (typeof EventSource !== "undefined") {
-    presenceStream = new EventSource(
-      `/api/client/stream?client_id=${encodeURIComponent(CLIENT_ID)}`
-    );
-  } else {
-    heartbeatTimer = setInterval(sendHeartbeat, 5000);
+function startPresenceTracking() {
+  if (heartbeatTimer !== null) return;
+  sendHeartbeat().then((data) => {
+    if (!data || !data.auto_stop) return;
+    autoStopEnabled = true;
+    if (heartbeatTimer === null) {
+      heartbeatTimer = setInterval(sendHeartbeat, 15000);
+    }
+  });
+}
+
+function stopPresenceTracking() {
+  if (heartbeatTimer !== null) {
+    clearInterval(heartbeatTimer);
+    heartbeatTimer = null;
+  }
+}
+
+startPresenceTracking();
+
+document.addEventListener("visibilitychange", () => {
+  if (autoStopEnabled && document.visibilityState === "visible") {
+    sendHeartbeat();
+  }
+});
+
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted) {
+    startPresenceTracking();
   }
 });
 
 window.addEventListener("pagehide", () => {
-  if (presenceStream) {
-    presenceStream.close();
-    presenceStream = null;
-  }
-  if (heartbeatTimer) {
-    clearInterval(heartbeatTimer);
-    heartbeatTimer = null;
-  }
+  stopPresenceTracking();
+  if (!autoStopEnabled) return;
   const payload = JSON.stringify({ client_id: CLIENT_ID });
   if (navigator.sendBeacon) {
     navigator.sendBeacon(

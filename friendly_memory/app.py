@@ -10,8 +10,8 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -80,7 +80,7 @@ class AutoStopMonitor:
         on_shutdown: Callable[[], None],
         *,
         grace_seconds: float = 5.0,
-        stale_seconds: float = 20.0,
+        stale_seconds: float = 180.0,
         poll_seconds: float = 1.0,
     ) -> None:
         self.on_shutdown = on_shutdown
@@ -88,29 +88,11 @@ class AutoStopMonitor:
         self.stale_seconds = stale_seconds
         self.poll_seconds = poll_seconds
         self.active_clients: dict[str, float] = {}
-        self.stream_clients: set[str] = set()
         self.ever_connected = False
         self.last_empty_at: float | None = None
         self.triggered = False
         self._task: asyncio.Task[None] | None = None
         self._stop_event = asyncio.Event()
-
-    def connect_stream(self, client_id: str) -> None:
-        self.active_clients.pop(client_id, None)
-        self.stream_clients.add(client_id)
-        self.ever_connected = True
-        self.last_empty_at = None
-
-    def disconnect_stream(self, client_id: str, now: float | None = None) -> None:
-        ts = time.monotonic() if now is None else now
-        self.stream_clients.discard(client_id)
-        if (
-            self.ever_connected
-            and not self.active_clients
-            and not self.stream_clients
-            and self.last_empty_at is None
-        ):
-            self.last_empty_at = ts
 
     def heartbeat(self, client_id: str, now: float | None = None) -> None:
         ts = time.monotonic() if now is None else now
@@ -121,13 +103,7 @@ class AutoStopMonitor:
     def disconnect(self, client_id: str, now: float | None = None) -> None:
         ts = time.monotonic() if now is None else now
         self.active_clients.pop(client_id, None)
-        self.stream_clients.discard(client_id)
-        if (
-            self.ever_connected
-            and not self.active_clients
-            and not self.stream_clients
-            and self.last_empty_at is None
-        ):
+        if self.ever_connected and not self.active_clients and self.last_empty_at is None:
             self.last_empty_at = ts
 
     def check_once(self, now: float | None = None) -> bool:
@@ -141,7 +117,7 @@ class AutoStopMonitor:
         ]
         for cid in stale:
             self.active_clients.pop(cid, None)
-        if not self.ever_connected or self.active_clients or self.stream_clients:
+        if not self.ever_connected or self.active_clients:
             return False
         if self.last_empty_at is None:
             self.last_empty_at = ts
@@ -217,41 +193,6 @@ def create_app(
         if auto_stop_monitor is not None:
             auto_stop_monitor.heartbeat(body.client_id)
         return {"ok": True, "auto_stop": auto_stop_monitor is not None}
-
-    @app.get("/api/client/stream")
-    async def client_stream(
-        request: Request,
-        client_id: str = Query(..., min_length=1, max_length=128),
-    ) -> StreamingResponse:
-        async def event_generator():
-            if auto_stop_monitor is None:
-                yield ": disabled\n\n"
-                return
-            auto_stop_monitor.connect_stream(client_id)
-            try:
-                yield ": connected\n\n"
-                ticks = 0
-                while not auto_stop_monitor._stop_event.is_set():
-                    if await request.is_disconnected():
-                        break
-                    try:
-                        await asyncio.wait_for(
-                            auto_stop_monitor._stop_event.wait(), timeout=1.0
-                        )
-                        break
-                    except asyncio.TimeoutError:
-                        ticks += 1
-                        if ticks >= 15:
-                            ticks = 0
-                            yield ": keepalive\n\n"
-            finally:
-                auto_stop_monitor.disconnect_stream(client_id)
-
-        return StreamingResponse(
-            event_generator(),
-            media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-        )
 
     @app.post("/api/client/disconnect")
     async def client_disconnect(body: ClientSignalRequest) -> dict[str, Any]:

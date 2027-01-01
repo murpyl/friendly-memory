@@ -204,7 +204,7 @@ def test_auto_stop_monitor_triggers_after_last_tab_closes(tmp_path: Path) -> Non
     monitor = AutoStopMonitor(
         on_shutdown=lambda: stopped.append(True),
         grace_seconds=5.0,
-        stale_seconds=20.0,
+        stale_seconds=180.0,
     )
     cfg = AppConfig.from_env(data_dir=tmp_path / "data")
     app = create_app(cfg, enable_scheduler=False, auto_stop_monitor=monitor)
@@ -218,16 +218,15 @@ def test_auto_stop_monitor_triggers_after_last_tab_closes(tmp_path: Path) -> Non
     assert r.status_code == 200
     assert r.json()["auto_stop"] is True
 
-    # An open SSE stream keeps the server alive even if heartbeats stop (background tab throttling)
-    monitor.connect_stream("tab-1")
+    # Background tab with throttled 60s heartbeats stays alive
     monitor.heartbeat("tab-1", now=100.0)
-    assert monitor.check_once(now=1000.0) is False  # heartbeat stale, stream still open
+    assert monitor.check_once(now=165.0) is False  # 65s gap (< 180s stale window)
     assert stopped == []
 
-    # Simulate stream disconnect and grace period
-    monitor.disconnect_stream("tab-1", now=1002.0)
-    assert monitor.check_once(now=1005.0) is False  # only 3s elapsed (< 5s grace)
-    assert monitor.check_once(now=1007.0) is True   # 5s elapsed -> shutdown triggered
+    # Simulate explicit disconnect and grace period
+    monitor.disconnect("tab-1", now=170.0)
+    assert monitor.check_once(now=173.0) is False  # only 3s elapsed (< 5s grace)
+    assert monitor.check_once(now=175.0) is True   # 5s elapsed -> shutdown triggered
     assert stopped == [True]
 
 
