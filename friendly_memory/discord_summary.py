@@ -37,6 +37,10 @@ def _discord_jump_url(guild_id: str | None, channel_id: str | None, message_id: 
     return f"https://discord.com/channels/{guild_id}/{channel_id}/{message_id}"
 
 
+MAX_EMBED_DESCRIPTION_LEN = 4000
+MAX_EXTRA_LINKS_PER_DAY = 3
+
+
 def _format_day_attachments_and_extras(
     item: dict[str, Any],
     *,
@@ -55,11 +59,14 @@ def _format_day_attachments_and_extras(
             att_url = _discord_jump_url(guild_id, channel_id, att_msg_ids[0])
             parts.append(f" ([{att_count} {file_word}]({att_url}))")
         elif guild_id and channel_id and len(att_msg_ids) > 1:
+            shown = att_msg_ids[:MAX_EXTRA_LINKS_PER_DAY]
             links = ", ".join(
                 f"[{idx}]({_discord_jump_url(guild_id, channel_id, mid)})"
-                for idx, mid in enumerate(att_msg_ids, start=1)
+                for idx, mid in enumerate(shown, start=1)
             )
-            parts.append(f" ({att_count} {file_word}: {links})")
+            extra_count = len(att_msg_ids) - len(shown)
+            more = f", +{extra_count} more" if extra_count > 0 else ""
+            parts.append(f" ({att_count} {file_word}: {links}{more})")
         else:
             parts.append(f" ({att_count} {file_word})")
 
@@ -68,10 +75,14 @@ def _format_day_attachments_and_extras(
         str(m) for m in (item.get("message_ids") or []) if m and str(m) not in linked_ids
     ]
     if guild_id and channel_id and other_msg_ids:
+        shown_other = other_msg_ids[:MAX_EXTRA_LINKS_PER_DAY]
         extra_links = ", ".join(
             f"[+{idx}]({_discord_jump_url(guild_id, channel_id, mid)})"
-            for idx, mid in enumerate(other_msg_ids, start=1)
+            for idx, mid in enumerate(shown_other, start=1)
         )
+        more_other = len(other_msg_ids) - len(shown_other)
+        if more_other > 0:
+            extra_links = f"{extra_links}, +{more_other} more"
         parts.append(f" [{extra_links}]")
     return "".join(parts)
 
@@ -121,7 +132,9 @@ def build_summary_embed(
             else "**Recent Days**"
         )
         lines.append(header)
-        for item in rated_days:
+        current_len = len("\n".join(lines))
+        omitted = 0
+        for idx, item in enumerate(rated_days):
             r = int(item["rating"])
             note = " ".join((item.get("notes") or "").split())
             if len(note) > 120:
@@ -136,13 +149,27 @@ def build_summary_embed(
                 channel_id=channel_id,
                 primary_msg_id=primary_msg_id,
             )
-            lines.append(f"{_rating_dot(r)} {date_label} **{r}/10**{note_part}{extras}")
+            line = f"{_rating_dot(r)} {date_label} **{r}/10**{note_part}{extras}"
+            remaining_after = len(rated_days) - idx - 1
+            footer_reserve = 32 if remaining_after > 0 else 0
+            if current_len + 1 + len(line) + footer_reserve > MAX_EMBED_DESCRIPTION_LEN:
+                # Try dropping the note before omitting the entire day line
+                compact_line = f"{_rating_dot(r)} {date_label} **{r}/10**{extras}"
+                if current_len + 1 + len(compact_line) + footer_reserve <= MAX_EMBED_DESCRIPTION_LEN:
+                    line = compact_line
+                else:
+                    omitted = len(rated_days) - idx
+                    break
+            lines.append(line)
+            current_len += 1 + len(line)
+        if omitted > 0:
+            lines.append(f"*…and {omitted} more recent day{'s' if omitted != 1 else ''}*")
     else:
         lines.append(
             "No days logged yet! Reply in this channel with e.g. `8/10 Great day!` (and optional photos)."
         )
 
-    description = "\n".join(lines)[:4000]
+    description = "\n".join(lines)
     return {
         "title": f"Friendly Memory — {reference_date.strftime('%B %Y')}",
         "description": description,

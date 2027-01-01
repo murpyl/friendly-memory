@@ -303,3 +303,40 @@ def test_discord_sync_preserves_newer_web_rating_and_retries_failed_attachment(
     assert day["rating"] == 9
     assert len(day["attachments"]) == 1
 
+
+def test_build_summary_embed_respects_description_budget_without_truncating_links() -> None:
+    from datetime import date
+
+    from friendly_memory.discord_summary import MAX_EMBED_DESCRIPTION_LEN, build_summary_embed
+
+    days = {}
+    for d in range(1, 15):
+        day_str = f"2026-12-{d:02d}"
+        base_id = 100000000000000000 + d * 100
+        att_ids = [str(base_id + i) for i in range(1, 7)]
+        extra_ids = [str(base_id + 50 + i) for i in range(1, 5)]
+        days[day_str] = {
+            "date": day_str,
+            "rating": 8,
+            "notes": "Long detailed note about everything that happened today " * 3,
+            "attachments": [{"filename": f"p{i}.png", "url": "https://cdn.discordapp.com/x.png"} for i in range(6)],
+            "message_id": str(base_id),
+            "message_ids": [str(base_id), *att_ids, *extra_ids],
+            "attachment_message_ids": att_ids,
+        }
+    stats = {"total_logged": 14, "average_all": 8.0, "average_30d": 8.0, "current_streak": 14}
+    embed = build_summary_embed(
+        days,
+        stats,
+        reference_date=date(2026, 12, 14),
+        guild_id="111222333444555666",
+        channel_id="999888777666555444",
+    )
+    desc = embed["description"]
+    assert len(desc) <= MAX_EMBED_DESCRIPTION_LEN
+    # Every Markdown link in the description must be properly closed (no mid-URL slice)
+    assert desc.count("[") == desc.count("]")
+    assert desc.count("(") == desc.count(")")
+    assert "more" in desc
+
+
