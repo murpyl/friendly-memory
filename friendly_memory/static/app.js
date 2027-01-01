@@ -1063,24 +1063,45 @@ document.querySelectorAll("[data-nav]").forEach((el) => {
 btnLogToday.addEventListener("click", () => navigate(`/day/${todayISO()}`));
 window.addEventListener("popstate", () => renderRoute());
 
-/* Tab presence heartbeat for --auto-stop mode */
+/* Tab presence tracking for --auto-stop mode */
 const CLIENT_ID =
   typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
     ? crypto.randomUUID()
     : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
+let presenceStream = null;
+let heartbeatTimer = null;
+
 function sendHeartbeat() {
-  fetch("/api/client/heartbeat", {
+  return fetch("/api/client/heartbeat", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ client_id: CLIENT_ID }),
-  }).catch(() => {});
+  })
+    .then((r) => (r.ok ? r.json() : null))
+    .catch(() => null);
 }
 
-sendHeartbeat();
-setInterval(sendHeartbeat, 5000);
+sendHeartbeat().then((data) => {
+  if (!data || !data.auto_stop) return;
+  if (typeof EventSource !== "undefined") {
+    presenceStream = new EventSource(
+      `/api/client/stream?client_id=${encodeURIComponent(CLIENT_ID)}`
+    );
+  } else {
+    heartbeatTimer = setInterval(sendHeartbeat, 5000);
+  }
+});
 
 window.addEventListener("pagehide", () => {
+  if (presenceStream) {
+    presenceStream.close();
+    presenceStream = null;
+  }
+  if (heartbeatTimer) {
+    clearInterval(heartbeatTimer);
+    heartbeatTimer = null;
+  }
   const payload = JSON.stringify({ client_id: CLIENT_ID });
   if (navigator.sendBeacon) {
     navigator.sendBeacon(
