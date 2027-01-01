@@ -40,6 +40,21 @@ def settings_from_env() -> dict[str, Any]:
     }
 
 
+def _has_reminder_channel_configured(settings: dict[str, Any]) -> bool:
+    channel = settings.get("channel", "ntfy")
+    if channel == "ntfy":
+        return bool((settings.get("ntfy") or {}).get("topic"))
+    if channel == "discord":
+        return bool((settings.get("discord") or {}).get("webhook_url"))
+    if channel == "telegram":
+        tg = settings.get("telegram") or {}
+        return bool(tg.get("bot_token") and tg.get("chat_id"))
+    if channel == "email":
+        em = settings.get("email") or {}
+        return bool(em.get("smtp_host") and em.get("from_email") and em.get("to_email"))
+    return True
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Send a daily Friendly Memory reminder using environment variables (for GitHub Actions or cron)."
@@ -81,19 +96,18 @@ def main(argv: list[str] | None = None) -> int:
     bot_token = (os.environ.get("DISCORD_BOT_TOKEN") or "").strip()
     channel_id = (os.environ.get("DISCORD_CHANNEL_ID") or "").strip()
     has_discord_bot = bool(bot_token and channel_id)
+    has_reminder = _has_reminder_channel_configured(settings)
 
-    notif_error: Exception | None = None
-    try:
-        detail = asyncio.run(send_notification(settings, day_date, is_test=args.force))
-        print(detail)
-    except NotificationError as exc:
-        notif_error = exc
-        if not has_discord_bot:
+    notif_failed = False
+    if has_reminder or not has_discord_bot:
+        try:
+            detail = asyncio.run(send_notification(settings, day_date, is_test=args.force))
+            print(detail)
+        except NotificationError as exc:
             print(f"Error: {exc}", file=sys.stderr)
-            return 1
-        print(f"Notice: skipping ping notification ({exc})", file=sys.stderr)
+            notif_failed = True
 
-    summary_ok = False
+    summary_failed = False
     if has_discord_bot:
         allowed_user_id = (os.environ.get("DISCORD_ALLOWED_USER_ID") or "").strip()
         try:
@@ -107,11 +121,11 @@ def main(argv: list[str] | None = None) -> int:
                 )
             )
             print(summary_detail)
-            summary_ok = True
         except Exception as exc:
             print(f"Warning: Discord calendar summary failed: {exc}", file=sys.stderr)
+            summary_failed = True
 
-    if notif_error is not None and not summary_ok:
+    if notif_failed or (not has_reminder and summary_failed):
         return 1
     return 0
 
