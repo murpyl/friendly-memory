@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import io
 import logging
 import os
@@ -73,6 +74,7 @@ class FriendlyMemoryBot(discord.Client):
         self.channel_id = channel_id
         self.allowed_user_id = allowed_user_id
         self.tz_name = tz_name
+        self._sync_lock = asyncio.Lock()
         self.tree = app_commands.CommandTree(self)
         self._register_commands()
 
@@ -83,22 +85,29 @@ class FriendlyMemoryBot(discord.Client):
     def _is_authorized(self, user_id: int) -> bool:
         return not self.allowed_user_id or str(user_id) == self.allowed_user_id
 
+    def _is_authorized_interaction(self, interaction: discord.Interaction) -> bool:
+        if not self._is_authorized(interaction.user.id):
+            return False
+        if self.channel_id and interaction.channel_id != self.channel_id:
+            return False
+        return True
+
     def _register_commands(self) -> None:
         @self.tree.command(name="calendar", description="Show your color-coded year heatmap")
         @app_commands.describe(year="Year to display (default: current year)")
         async def calendar_cmd(
             interaction: discord.Interaction, year: int | None = None
         ) -> None:
-            if not self._is_authorized(interaction.user.id):
-                await interaction.response.send_message("Not authorized.", ephemeral=True)
+            if not self._is_authorized_interaction(interaction):
+                await interaction.response.send_message("Not authorized in this channel.", ephemeral=True)
                 return
-            await interaction.response.defer()
+            await interaction.response.defer(ephemeral=True)
             target_year = year or self._today().year
             days = _days_map(self.db)
             stats = self.db.get_stats(reference_date=self._today())
             png = render_year_heatmap_png(days, year=target_year, stats=stats)
             file = discord.File(io.BytesIO(png), filename=f"calendar-{target_year}.png")
-            await interaction.followup.send(file=file)
+            await interaction.followup.send(file=file, ephemeral=True)
 
         @self.tree.command(name="month", description="Show a color-coded month calendar with notes")
         @app_commands.describe(
@@ -110,8 +119,8 @@ class FriendlyMemoryBot(discord.Client):
             year: int | None = None,
             month: int | None = None,
         ) -> None:
-            if not self._is_authorized(interaction.user.id):
-                await interaction.response.send_message("Not authorized.", ephemeral=True)
+            if not self._is_authorized_interaction(interaction):
+                await interaction.response.send_message("Not authorized in this channel.", ephemeral=True)
                 return
             today = self._today()
             target_year = year or today.year
@@ -121,21 +130,21 @@ class FriendlyMemoryBot(discord.Client):
                     "Month must be between 1 and 12.", ephemeral=True
                 )
                 return
-            await interaction.response.defer()
+            await interaction.response.defer(ephemeral=True)
             days = _days_map(self.db)
             png = render_month_calendar_png(days, year=target_year, month=target_month)
             file = discord.File(
                 io.BytesIO(png), filename=f"month-{target_year}-{target_month:02d}.png"
             )
-            await interaction.followup.send(file=file)
+            await interaction.followup.send(file=file, ephemeral=True)
 
         @self.tree.command(name="day", description="View rating, notes, and attachments for a day")
         @app_commands.describe(day_date="Date in YYYY-MM-DD format (default: today)")
         async def day_cmd(
             interaction: discord.Interaction, day_date: str | None = None
         ) -> None:
-            if not self._is_authorized(interaction.user.id):
-                await interaction.response.send_message("Not authorized.", ephemeral=True)
+            if not self._is_authorized_interaction(interaction):
+                await interaction.response.send_message("Not authorized in this channel.", ephemeral=True)
                 return
             target = (day_date or self._today().isoformat()).strip()
             try:
@@ -145,7 +154,7 @@ class FriendlyMemoryBot(discord.Client):
                     "Please use `YYYY-MM-DD` format (e.g. `2026-12-31`).", ephemeral=True
                 )
                 return
-            await interaction.response.defer()
+            await interaction.response.defer(ephemeral=True)
             day = self.db.get_day(target)
             embed = build_day_embed(day, target)
             files: list[discord.File] = []
@@ -154,17 +163,17 @@ class FriendlyMemoryBot(discord.Client):
                     path = self.config.uploads_dir / att["stored_name"]
                     if path.is_file():
                         files.append(discord.File(path, filename=att["filename"]))
-            await interaction.followup.send(embed=embed, files=files)
+            await interaction.followup.send(embed=embed, files=files, ephemeral=True)
 
         @self.tree.command(name="recent", description="Show your recent logged days and notes")
         @app_commands.describe(count="Number of recent days to show (1-25, default: 7)")
         async def recent_cmd(
             interaction: discord.Interaction, count: int = 7
         ) -> None:
-            if not self._is_authorized(interaction.user.id):
-                await interaction.response.send_message("Not authorized.", ephemeral=True)
+            if not self._is_authorized_interaction(interaction):
+                await interaction.response.send_message("Not authorized in this channel.", ephemeral=True)
                 return
-            await interaction.response.defer()
+            await interaction.response.defer(ephemeral=True)
             clamped = max(1, min(count, 25))
             today = self._today()
             days = _days_map(self.db)
@@ -174,12 +183,12 @@ class FriendlyMemoryBot(discord.Client):
             )
             raw_embed.pop("image", None)
             embed = discord.Embed.from_dict(raw_embed)
-            await interaction.followup.send(embed=embed)
+            await interaction.followup.send(embed=embed, ephemeral=True)
 
         @self.tree.command(name="stats", description="Show your streak and rating averages")
         async def stats_cmd(interaction: discord.Interaction) -> None:
-            if not self._is_authorized(interaction.user.id):
-                await interaction.response.send_message("Not authorized.", ephemeral=True)
+            if not self._is_authorized_interaction(interaction):
+                await interaction.response.send_message("Not authorized in this channel.", ephemeral=True)
                 return
             stats = self.db.get_stats(reference_date=self._today())
             avg_30 = f"{stats['average_30d']:.1f}/10" if stats.get("average_30d") is not None else "—"
@@ -194,7 +203,7 @@ class FriendlyMemoryBot(discord.Client):
                 ),
                 color=0x10B981,
             )
-            await interaction.response.send_message(embed=embed)
+            await interaction.response.send_message(embed=embed, ephemeral=True)
 
     async def setup_hook(self) -> None:
         await self.tree.sync()
@@ -202,7 +211,8 @@ class FriendlyMemoryBot(discord.Client):
     async def on_ready(self) -> None:
         logger.info("Friendly Memory bot logged in as %s", self.user)
         try:
-            await sync_discord_channel(self.db, self.config)
+            async with self._sync_lock:
+                await sync_discord_channel(self.db, self.config)
         except Exception as exc:
             logger.warning("Initial Discord sync skipped/failed: %s", exc)
 
@@ -226,7 +236,8 @@ class FriendlyMemoryBot(discord.Client):
             return
 
         try:
-            await sync_discord_channel(self.db, self.config, limit=10)
+            async with self._sync_lock:
+                await sync_discord_channel(self.db, self.config, limit=10)
             await message.add_reaction("✅")
         except Exception as exc:
             logger.warning("Failed to record Discord message %s: %s", message.id, exc)
