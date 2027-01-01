@@ -31,30 +31,50 @@ def _rating_dot(rating: int) -> str:
     return "🔴"
 
 
+def _discord_jump_url(guild_id: str | None, channel_id: str | None, message_id: str | None) -> str | None:
+    if not guild_id or not channel_id or not message_id:
+        return None
+    return f"https://discord.com/channels/{guild_id}/{channel_id}/{message_id}"
+
+
 def build_summary_embed(
     days_by_date: dict[str, dict[str, Any]],
     stats: dict[str, Any],
     *,
     reference_date: date,
-    recent_limit: int = 7,
+    recent_limit: int = 14,
+    guild_id: str | None = None,
+    channel_id: str | None = None,
 ) -> dict[str, Any]:
     avg_30 = f"{stats['average_30d']:.1f}/10" if stats.get("average_30d") is not None else "—"
     avg_all = f"{stats['average_all']:.1f}/10" if stats.get("average_all") is not None else "—"
     streak = stats.get("current_streak", 0)
     logged = stats.get("total_logged", 0)
 
-    rated_days = sorted(
+    all_rated = sorted(
         (d for d in days_by_date.values() if d.get("rating") is not None),
         key=lambda d: d["date"],
         reverse=True,
-    )[:recent_limit]
+    )
+    rated_days = all_rated[:recent_limit]
 
     lines = [
         f"**Logged:** {logged}  •  **30d Avg:** {avg_30}  •  **All-Time:** {avg_all}  •  **Streak:** {streak}d",
-        "",
     ]
+    if all_rated:
+        best = max(all_rated, key=lambda d: (int(d["rating"]), d["date"]))
+        best_url = _discord_jump_url(guild_id, channel_id, best.get("message_id"))
+        best_date = f"[`{best['date']}`]({best_url})" if best_url else f"`{best['date']}`"
+        lines.append(f"**Best Day:** {best_date} (**{int(best['rating'])}/10**)")
+    lines.append("")
+
     if rated_days:
-        lines.append("**Recent Days**")
+        header = (
+            "**Recent Days** *(click a date to jump to the message & photos)*"
+            if guild_id and channel_id
+            else "**Recent Days**"
+        )
+        lines.append(header)
         for item in rated_days:
             r = int(item["rating"])
             note = " ".join((item.get("notes") or "").split())
@@ -63,7 +83,9 @@ def build_summary_embed(
             att_count = len(item.get("attachments") or [])
             att_suffix = f" ({att_count} file{'s' if att_count != 1 else ''})" if att_count else ""
             note_part = f" — {note}" if note else ""
-            lines.append(f"{_rating_dot(r)} `{item['date']}` **{r}/10**{note_part}{att_suffix}")
+            jump_url = _discord_jump_url(guild_id, channel_id, item.get("message_id"))
+            date_label = f"[`{item['date']}`]({jump_url})" if jump_url else f"`{item['date']}`"
+            lines.append(f"{_rating_dot(r)} {date_label} **{r}/10**{note_part}{att_suffix}")
     else:
         lines.append(
             "No days logged yet! Reply in this channel with e.g. `8/10 Great day!` (and optional photos)."
@@ -76,6 +98,25 @@ def build_summary_embed(
         "color": 0x10B981,
         "image": {"url": "attachment://month-calendar.png"},
     }
+
+
+async def _fetch_guild_id(
+    client: httpx.AsyncClient,
+    channel_id: str,
+    headers: dict[str, str],
+) -> str | None:
+    try:
+        resp = await client.get(
+            f"{DISCORD_API_BASE}/channels/{channel_id}",
+            headers=headers,
+        )
+        if 200 <= resp.status_code < 300:
+            data = resp.json()
+            if isinstance(data, dict) and data.get("guild_id"):
+                return str(data["guild_id"])
+    except Exception:
+        pass
+    return None
 
 
 async def post_discord_calendar_summary(
@@ -108,17 +149,28 @@ async def post_discord_calendar_summary(
             allowed_user_id=allowed_user_id,
             http_client=client,
         )
-        stats = compute_stats_from_days(days, reference_date=ref)
-        month_png = render_month_calendar_png(days, year=ref.year, month=ref.month)
-        year_png = render_year_heatmap_png(days, year=ref.year, stats=stats)
-        embed = build_summary_embed(days, stats, reference_date=ref)
-
         headers = {
             "Authorization": f"Bot {token}",
             "User-Agent": "FriendlyMemory/0.1",
         }
+        guild_id = await _fetch_guild_id(client, chan, headers)
+        stats = compute_stats_from_days(days, reference_date=ref)
+        month_png = render_month_calendar_png(days, year=ref.year, month=ref.month)
+        year_png = render_year_heatmap_png(days, year=ref.year, stats=stats)
+        embed = build_summary_embed(
+            days,
+            stats,
+            reference_date=ref,
+            guild_id=guild_id,
+            channel_id=chan,
+        )
+        year_embed = {
+            "title": f"{ref.year} Year Heatmap",
+            "color": 0x10B981,
+            "image": {"url": "attachment://year-heatmap.png"},
+        }
         payload = {
-            "embeds": [embed],
+            "embeds": [embed, year_embed],
             "attachments": [
                 {"id": 0, "filename": "month-calendar.png"},
                 {"id": 1, "filename": "year-heatmap.png"},

@@ -467,8 +467,17 @@ async def fetch_discord_channel_days(
             continue
         entry = days.setdefault(
             parsed.day_date,
-            {"date": parsed.day_date, "rating": None, "notes": "", "attachments": []},
+            {
+                "date": parsed.day_date,
+                "rating": None,
+                "notes": "",
+                "attachments": [],
+                "message_id": "",
+            },
         )
+        msg_id = str(msg.get("id") or "")
+        if msg_id:
+            entry["message_id"] = msg_id
         if parsed.rating is not None:
             entry["rating"] = parsed.rating
         if parsed.notes:

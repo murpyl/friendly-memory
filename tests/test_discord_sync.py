@@ -175,7 +175,7 @@ def test_calendar_png_rendering_and_discord_summary_post() -> None:
     posted = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        if request.method == "GET":
+        if request.method == "GET" and request.url.path.endswith("/messages"):
             return httpx.Response(
                 200,
                 json=[
@@ -188,6 +188,8 @@ def test_calendar_png_rendering_and_discord_summary_post() -> None:
                     }
                 ],
             )
+        if request.method == "GET" and request.url.path.endswith("/channels/123456789012345678"):
+            return httpx.Response(200, json={"id": "123456789012345678", "guild_id": "444555666"})
         if request.method == "POST":
             posted.append(request.content)
             return httpx.Response(200, json={"id": "501"})
@@ -208,6 +210,7 @@ def test_calendar_png_rendering_and_discord_summary_post() -> None:
     assert len(posted) == 1
     assert b"month-calendar.png" in posted[0]
     assert b"year-heatmap.png" in posted[0]
+    assert b"https://discord.com/channels/444555666/123456789012345678/500" in posted[0]
 
 
 def test_discord_sync_preserves_newer_web_rating_and_retries_failed_attachment(
